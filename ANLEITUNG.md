@@ -103,6 +103,22 @@ Schritt 3 schützen die Daten.
 - **Zahnrad → Eigene Kategorien:** Ausgabe- oder Einnahme-Kategorien hinzufügen oder löschen.
   Sie gelten für den gerade gewählten Bereich (privat oder Haushalt).
 
+### Suche & Filter
+
+- Oben auf die **Lupe** tippen. Suche nach Notiz, Kategorie, Person oder Betrag (z. B. „Edeka“ oder „12,99“).
+- Filter für Zeitraum (Monat, Jahr, letzte 12 Monate, alles), Art und Kategorie. Die Summe der Treffer steht über der Liste.
+- Ein Treffer lässt sich direkt antippen und bearbeiten.
+
+### Offline-Modus
+
+- Die App startet auch ohne Internet. Oben erscheint dann ein gelber Hinweis.
+- Neue Buchungen werden auf dem Handy gespeichert und automatisch übertragen, sobald wieder Netz da ist.
+- Haushalt erstellen, beitreten und löschen geht nur online.
+
+### Dunkler Modus
+
+- **Zahnrad → Darstellung:** Automatisch (folgt der Handy-Einstellung), Hell oder Dunkel.
+
 **Wichtig nach Updates:** Wenn sich die Datei `firestore.rules` ändert, muss ihr Inhalt
 erneut in der Firebase-Konsole unter Firestore → Regeln eingefügt und veröffentlicht werden.
 

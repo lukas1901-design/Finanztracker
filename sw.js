@@ -1,10 +1,12 @@
-// Service Worker: hält die App-Dateien bereit, damit sie sich wie eine
-// installierte App startet. Finanzdaten werden NICHT zwischengespeichert.
+// Service Worker: hält die App-Dateien und die Firebase-Bibliothek bereit,
+// damit die App auch ohne Internet startet. Finanzdaten speichert Firebase selbst.
 // Bei jeder Änderung an den App-Dateien die Versionsnummer erhöhen.
-const CACHE = "finanztracker-v3";
+const CACHE = "finanztracker-v4";
+const FB = "https://www.gstatic.com/firebasejs/13.4.0/";
 const FILES = [
   "./", "./index.html", "./app.js", "./config.js", "./manifest.webmanifest",
   "./icon-180.png", "./icon-192.png", "./icon-512.png",
+  FB + "firebase-app.js", FB + "firebase-auth.js", FB + "firebase-firestore.js",
 ];
 
 self.addEventListener("install", (e) => {
@@ -19,11 +21,23 @@ self.addEventListener("activate", (e) => {
   );
 });
 
-// Eigene Dateien: erst Netz (damit Updates sofort ankommen), sonst Cache.
-// Alles andere (z. B. Supabase) geht direkt ans Netz.
 self.addEventListener("fetch", (e) => {
+  if (e.request.method !== "GET") return;
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.origin !== self.location.origin) return;
+
+  // Firebase-Bibliothek (feste Version): erst Cache, sonst Netz
+  if (url.href.startsWith(FB)) {
+    e.respondWith(caches.match(e.request).then((r) => r || fetch(e.request).then((res) => {
+      const copy = res.clone();
+      caches.open(CACHE).then((c) => c.put(e.request, copy));
+      return res;
+    })));
+    return;
+  }
+
+  // Eigene Dateien: erst Netz (damit Updates sofort ankommen), sonst Cache.
+  // Alles andere (Firebase-Server) geht direkt ans Netz.
+  if (url.origin !== self.location.origin) return;
   e.respondWith(
     fetch(e.request)
       .then((res) => {
@@ -31,6 +45,6 @@ self.addEventListener("fetch", (e) => {
         caches.open(CACHE).then((c) => c.put(e.request, copy));
         return res;
       })
-      .catch(() => caches.match(e.request).then((r) => r || caches.match("./index.html")))
+      .catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match("./index.html")))
   );
 });

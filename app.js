@@ -7,7 +7,9 @@ import {
   updateProfile, sendPasswordResetEmail, signOut,
 } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
 import {
-  getFirestore, collection, doc, query, where, getDoc, getDocs, addDoc, setDoc, updateDoc, deleteDoc,
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager, getFirestore,
+  collection, doc, query, where, getDoc, getDocs,
+  addDoc as fsAddDoc, setDoc as fsSetDoc, updateDoc as fsUpdateDoc, deleteDoc as fsDeleteDoc,
   writeBatch, serverTimestamp, arrayUnion, arrayRemove, deleteField, increment,
 } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
 
@@ -31,7 +33,9 @@ const isoDate = (d) =>
 const show = (el, on = true) => el.classList.toggle("hidden", !on);
 function message(el, text, isErr = false) { el.textContent = text; el.classList.toggle("err", isErr); show(el, !!text); }
 function toast(text) {
-  const t = $("toast"); t.textContent = text; show(t);
+  const t = $("toast");
+  t.textContent = !navigator.onLine && !/offline|verbindung/i.test(text) ? `${text} (offline – wird synchronisiert)` : text;
+  show(t);
   clearTimeout(toast._t); toast._t = setTimeout(() => show(t, false), 2200);
 }
 function parseAmount(str) {
@@ -75,7 +79,43 @@ if (!cfg.apiKey || cfg.apiKey.startsWith("DEIN-")) {
 const app = initializeApp(cfg);
 const auth = getAuth(app);
 auth.languageCode = "de";
-const db = getFirestore(app);
+// Offline-Modus: Daten werden auf dem Gerät zwischengespeichert,
+// Änderungen ohne Netz landen in einer Warteschlange und werden später übertragen.
+let db;
+try {
+  db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+} catch {
+  db = getFirestore(app); // Fallback, z. B. im privaten Modus ohne Speicher
+}
+
+// Schreibvorgänge warten online auf den Server (damit Fehler angezeigt werden),
+// offline nicht: Firestore speichert sie lokal und synchronisiert später.
+let offlineNoticeShown = false;
+async function commit(p) {
+  const queued = () => {
+    p.catch((err) => toast(errText(err)));
+    offlineNoticeShown = true;
+    return undefined;
+  };
+  if (!navigator.onLine) return queued();
+  let timer;
+  const slow = new Promise((r) => (timer = setTimeout(() => r(slow), 5000)));
+  const res = await Promise.race([p, slow]);
+  clearTimeout(timer);
+  return res === slow ? queued() : res;
+}
+const addDoc = (...a) => commit(fsAddDoc(...a));
+const setDoc = (...a) => commit(fsSetDoc(...a));
+const updateDoc = (...a) => commit(fsUpdateDoc(...a));
+const deleteDoc = (...a) => commit(fsDeleteDoc(...a));
+
+// Hinweisleiste, wenn keine Verbindung besteht
+function updateOnline() {
+  show($("offlineBar"), !navigator.onLine);
+  if (navigator.onLine) offlineNoticeShown = false;
+}
+window.addEventListener("online", () => { updateOnline(); if (state.started) refresh(); });
+window.addEventListener("offline", updateOnline);
 
 const state = {
   user: null,
@@ -170,6 +210,7 @@ async function startApp() {
   if (state.started) return;
   state.started = true;
   show($("authView"), false); show($("appView"));
+  updateOnline();
   try { state.scope = localStorage.getItem("hb_scope") || "private"; } catch { state.scope = "private"; }
   await loadHouseholds();
   await refresh();
@@ -471,7 +512,7 @@ function openTx(t = null) {
   show($("txSheet"));
   if (!t) setTimeout(() => $("txAmount").focus(), 50);
 }
-$("addBtn").onclick = () => openTx();
+$("addBtn").onclick = () => { state.fromSearch = false; openTx(); };
 
 $("txForm").onsubmit = async (e) => {
   e.preventDefault();
@@ -504,7 +545,8 @@ $("txForm").onsubmit = async (e) => {
         category: row.category, note: row.note, dayOfMonth: Number(bookedOn.slice(8, 10)),
         startMonth: row.month, endMonth: null, skipMonths: [], createdAt: serverTimestamp(),
       };
-      const ref = await addDoc(collection(db, "recurring"), rule);
+      const ref = doc(collection(db, "recurring"));
+      await setDoc(ref, rule);
       if (ruleDue(rule, row.month)) await bookRecurring({ ...rule, id: ref.id }, row.month);
       toast("Fixbetrag angelegt – wird jeden Monat gebucht");
     } else {
@@ -513,6 +555,7 @@ $("txForm").onsubmit = async (e) => {
     }
     show($("txSheet"), false);
     refresh();
+    afterSearchEdit();
   } catch (err) {
     message($("txMsg"), errText(err), true);
   } finally {
@@ -536,6 +579,7 @@ $("txDelete").onclick = async () => {
     show($("txSheet"), false);
     toast("Gelöscht");
     refresh();
+    afterSearchEdit();
   } catch (err) { message($("txMsg"), errText(err), true); }
 };
 
@@ -1016,6 +1060,133 @@ $("yTable").onclick = (e) => {
   const [yy, mm] = tr.dataset.month.split("-").map(Number);
   state.month = new Date(yy, mm - 1, 1);
   setView("month");
+};
+
+// ------------------------------------------------------------------
+//  Darstellung (hell / dunkel / automatisch)
+// ------------------------------------------------------------------
+const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+function themePref() { try { return localStorage.getItem("hb_theme") || "auto"; } catch { return "auto"; } }
+function applyTheme() {
+  const pref = themePref();
+  const dark = pref === "dark" || (pref === "auto" && darkQuery.matches);
+  document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#000000" : "#111111");
+  document.querySelectorAll("#themeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.theme === pref));
+}
+darkQuery.addEventListener?.("change", applyTheme);
+document.querySelectorAll("#themeSeg button").forEach((b) => (b.onclick = () => {
+  try { localStorage.setItem("hb_theme", b.dataset.theme); } catch {}
+  applyTheme();
+}));
+applyTheme();
+
+// ------------------------------------------------------------------
+//  Suche & Filter
+// ------------------------------------------------------------------
+const search = { range: null, scope: null, data: [] };
+
+function rangeMonths(range) {
+  const cur = state.month;
+  if (range === "month") return [isoDate(cur).slice(0, 7)];
+  const y = state.view === "year" ? state.year : cur.getFullYear();
+  if (range === "year") return Array.from({ length: 12 }, (_, i) => `${y}-${String(i + 1).padStart(2, "0")}`);
+  const now = new Date();
+  return Array.from({ length: 12 }, (_, i) => isoDate(new Date(now.getFullYear(), now.getMonth() - i, 1)).slice(0, 7));
+}
+
+async function loadSearchData() {
+  const range = $("searchRange").value;
+  if (search.range === range && search.scope === state.scope && search.data) return;
+  $("searchSum").textContent = "Lade …";
+  $("searchResults").innerHTML = "";
+  try {
+    let list;
+    if (range === "all") list = await loadScoped("transactions");
+    else {
+      const cur = thisMonth();
+      const rules = state.rules.length ? state.rules : await loadRules();
+      list = (await Promise.all(rangeMonths(range).map(async (m) => {
+        const tx = await loadTx(m);
+        return m <= cur ? (await ensureRecurring(m, tx, rules)).tx : tx;
+      }))).flat();
+    }
+    search.data = list.sort((a, b) => b.bookedOn.localeCompare(a.bookedOn));
+    search.range = range; search.scope = state.scope;
+  } catch (err) {
+    search.data = []; toast(errText(err));
+  }
+}
+
+function fillSearchCats() {
+  const kind = $("searchKind").value;
+  const cats = kind ? catsFor(kind) : [...new Set([...catsFor("expense"), ...catsFor("income")])].sort((a, b) => a.localeCompare(b, "de"));
+  const prev = $("searchCat").value;
+  $("searchCat").innerHTML = `<option value="">Alle Kategorien</option>` + cats.map((c) => `<option>${esc(c)}</option>`).join("");
+  if (cats.includes(prev)) $("searchCat").value = prev;
+}
+
+function renderSearch() {
+  const q = $("searchText").value.trim().toLowerCase();
+  const kind = $("searchKind").value;
+  const cat = $("searchCat").value;
+  const qNum = parseAmount(q);
+  const hh = currentHousehold();
+  const hits = search.data.filter((t) => {
+    if (kind && t.kind !== kind) return false;
+    if (cat && t.category !== cat) return false;
+    if (!q) return true;
+    const who = hh ? (hh.memberNames?.[t.userId] || "") : "";
+    const text = `${t.note || ""} ${t.category} ${who}`.toLowerCase();
+    return text.includes(q) || (qNum > 0 && Math.abs(t.amount - qNum) < 0.005);
+  });
+  const inc = hits.filter((t) => t.kind === "income").reduce((s, t) => s + t.amount, 0);
+  const out = hits.filter((t) => t.kind === "expense").reduce((s, t) => s + t.amount, 0);
+  $("searchSum").innerHTML = hits.length
+    ? `<span>${hits.length} Treffer</span><span>${inc ? `<b class="pos">+${fmt(inc)}</b> ` : ""}${out ? `<b class="neg">−${fmt(out)}</b>` : ""}</span>`
+    : `<span>Keine Treffer</span>`;
+  const shown = hits.slice(0, 200);
+  $("searchResults").innerHTML = shown.map((t) => {
+    const d = new Date(t.bookedOn + "T12:00:00").toLocaleDateString("de-DE", { day: "numeric", month: "short", year: "numeric" });
+    const who = hh ? (t.userId === state.user.uid ? "Ich" : (hh.memberNames?.[t.userId] || "")) : "";
+    const sub = [who, t.note].filter(Boolean).map(esc).join(" · ");
+    return `
+      <button class="tx" data-id="${esc(t.id)}">
+        <div class="main">
+          <div class="date">${d}</div>
+          <div class="cat">${esc(t.category)}${t.recurringId ? '<span class="badge">fix</span>' : ""}</div>
+          ${sub ? `<div class="note">${sub}</div>` : ""}
+        </div>
+        <div class="amt ${t.kind === "income" ? "pos" : "neg"}">${t.kind === "income" ? "+" : "−"}${fmt(t.amount)}</div>
+      </button>`;
+  }).join("") + (hits.length > shown.length ? `<div class="empty">… und ${hits.length - shown.length} weitere. Bitte Suche eingrenzen.</div>` : "");
+}
+
+async function runSearch() { await loadSearchData(); renderSearch(); }
+function afterSearchEdit() {
+  if (!state.fromSearch) return;
+  state.fromSearch = false;
+  if ($("searchSheet").classList.contains("hidden")) return;
+  search.range = null;
+  runSearch();
+}
+
+$("searchBtn").onclick = async () => {
+  search.range = null; // beim Öffnen frisch laden
+  fillSearchCats();
+  show($("searchSheet"));
+  setTimeout(() => $("searchText").focus(), 50);
+  await runSearch();
+};
+let searchTimer;
+$("searchText").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(renderSearch, 150); });
+$("searchRange").onchange = runSearch;
+$("searchKind").onchange = () => { fillSearchCats(); renderSearch(); };
+$("searchCat").onchange = renderSearch;
+$("searchResults").onclick = (e) => {
+  const b = e.target.closest(".tx"); if (!b) return;
+  const t = search.data.find((x) => x.id === b.dataset.id);
+  if (t) { state.fromSearch = true; openTx(t); }
 };
 
 // ------------------------------------------------------------------

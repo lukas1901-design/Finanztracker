@@ -10,12 +10,36 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Finanztracker">
 <link rel="manifest" href="manifest.webmanifest">
+<script>
+  // Darstellung sofort setzen, damit nichts hell aufblitzt
+  (function () {
+    var pref = "auto";
+    try { pref = localStorage.getItem("hb_theme") || "auto"; } catch (e) {}
+    var dark = pref === "dark" || (pref === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  })();
+</script>
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <style>
   :root {
     --bg: #f5f5f3; --card: #ffffff; --ink: #111111; --muted: #6b6b6b;
     --line: #e3e3e0; --pos: #1f7a3a; --neg: #b3261e; --radius: 14px;
+    --field: #ffffff; --track: #ececea; --msg: #f0f0ee; --msg-err: #fbeaea;
+    --head: #111111; --head-ink: #ffffff; --head-field: #2a2a2a;
+    --btn: #111111; --btn-ink: #ffffff; --shadow: rgba(0,0,0,.25); --backdrop: rgba(0,0,0,.4);
+    --c-in: #257de0; --c-out: #f47230; --grid: #e7e7e7; --ink2: #666666;
+    color-scheme: light;
+  }
+  /* Dunkler Modus: eigene Farbstufen, nicht einfach invertiert */
+  :root[data-theme="dark"] {
+    --bg: #121212; --card: #1c1c1e; --ink: #efefef; --muted: #9c9c9c;
+    --line: #2e2e30; --pos: #4cc26a; --neg: #ff7a6e;
+    --field: #242426; --track: #303030; --msg: #26262a; --msg-err: #3a1f1d;
+    --head: #000000; --head-ink: #efefef; --head-field: #242426;
+    --btn: #efefef; --btn-ink: #111111; --shadow: rgba(0,0,0,.6); --backdrop: rgba(0,0,0,.6);
+    --c-in: #338ced; --c-out: #e76624; --grid: #303030; --ink2: #9c9c9c;
+    color-scheme: dark;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; background: var(--bg); color: var(--ink);
@@ -26,18 +50,18 @@
   .hidden { display: none !important; }
 
   /* Kopfzeile */
-  header { position: sticky; top: 0; z-index: 5; background: var(--ink); color: #fff;
+  header { position: sticky; top: 0; z-index: 5; background: var(--head); color: var(--head-ink);
     padding: calc(10px + env(safe-area-inset-top)) 0 10px; }
   header .wrap { display: flex; align-items: center; gap: 10px; }
   header h1 { font-size: 18px; margin: 0; font-weight: 700; letter-spacing: .2px; flex: 1; }
-  .scope { background: #2a2a2a; color: #fff; border: 0; border-radius: 10px; padding: 8px 10px; max-width: 55%; }
+  .scope { background: var(--head-field); color: var(--head-ink); border: 0; border-radius: 10px; padding: 8px 10px; max-width: 55%; }
   .icon-btn { background: none; border: 0; color: inherit; padding: 6px; cursor: pointer; display: grid; place-items: center; }
   .icon-btn svg { width: 24px; height: 24px; }
 
   /* Monat */
   .month { display: flex; align-items: center; justify-content: space-between; margin: 16px 0 12px; }
   .month strong { font-size: 18px; }
-  .month button { background: var(--card); border: 1px solid var(--line); border-radius: 10px; width: 40px; height: 40px; cursor: pointer; font-size: 20px; }
+  .month button { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; width: 40px; height: 40px; cursor: pointer; font-size: 20px; }
 
   /* Karten */
   .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 12px; }
@@ -50,7 +74,7 @@
 
   .bar-row { margin: 8px 0; }
   .bar-row .lbl { display: flex; justify-content: space-between; font-size: 14px; }
-  .bar { height: 8px; background: #ececea; border-radius: 4px; overflow: hidden; margin-top: 4px; }
+  .bar { height: 8px; background: var(--track); border-radius: 4px; overflow: hidden; margin-top: 4px; }
   .bar span { display: block; height: 100%; background: var(--ink); border-radius: 4px; }
 
   /* Liste */
@@ -65,39 +89,39 @@
 
   /* Plus-Knopf */
   .fab { position: fixed; right: max(20px, calc(50% - 260px)); bottom: calc(24px + env(safe-area-inset-bottom));
-    width: 60px; height: 60px; border-radius: 50%; border: 0; background: var(--ink); color: #fff;
-    font-size: 32px; line-height: 1; box-shadow: 0 6px 18px rgba(0,0,0,.25); cursor: pointer; }
+    width: 60px; height: 60px; border-radius: 50%; border: 0; background: var(--btn); color: var(--btn-ink);
+    font-size: 32px; line-height: 1; box-shadow: 0 6px 18px var(--shadow); cursor: pointer; }
 
   /* Formulare */
   label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; font-weight: 600; }
-  input, select, textarea { width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+  input, select, textarea { width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); }
   input:focus, select:focus, textarea:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
-  .btn { display: block; width: 100%; padding: 13px; border-radius: 10px; border: 1px solid var(--ink);
-    background: var(--ink); color: #fff; font-weight: 600; cursor: pointer; margin-top: 16px; }
-  .btn.secondary { background: #fff; color: var(--ink); }
-  .btn.danger { background: #fff; color: var(--neg); border-color: var(--neg); }
+  .btn { display: block; width: 100%; padding: 13px; border-radius: 10px; border: 1px solid var(--btn);
+    background: var(--btn); color: var(--btn-ink); font-weight: 600; cursor: pointer; margin-top: 16px; }
+  .btn.secondary { background: var(--card); color: var(--ink); border-color: var(--ink); }
+  .btn.danger { background: var(--card); color: var(--neg); border-color: var(--neg); }
   .btn:disabled { opacity: .5; }
   .seg { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--ink); border-radius: 10px; overflow: hidden; }
-  .seg button { border: 0; background: #fff; padding: 11px; cursor: pointer; font-weight: 600; }
-  .seg button.on { background: var(--ink); color: #fff; }
+  .seg button { border: 0; background: var(--card); padding: 11px; cursor: pointer; font-weight: 600; }
+  .seg button.on { background: var(--btn); color: var(--btn-ink); }
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .row2 > * { min-width: 0; }
   input, select { min-width: 0; max-width: 100%; }
   input[type=date], input[type=month] { -webkit-appearance: none; appearance: none; min-height: 46px; }
-  .msg { font-size: 14px; margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #f0f0ee; }
-  .msg.err { background: #fbeaea; color: var(--neg); }
+  .msg { font-size: 14px; margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--msg); }
+  .msg.err { background: var(--msg-err); color: var(--neg); }
   .link { background: none; border: 0; color: var(--ink); text-decoration: underline; cursor: pointer; padding: 0; font-size: 14px; }
 
   /* Anmeldung */
   .auth { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; }
   .auth .card { width: 100%; max-width: 400px; padding: 24px; }
-  .logo { width: 56px; height: 56px; border-radius: 14px; background: var(--ink); color: #fff;
+  .logo { width: 56px; height: 56px; border-radius: 14px; background: var(--btn); color: var(--btn-ink);
     display: grid; place-items: center; font-size: 30px; font-weight: 700; margin-bottom: 12px; }
   .auth h1 { margin: 0 0 4px; font-size: 24px; }
   .auth p { margin: 0 0 8px; color: var(--muted); }
 
   /* Bottom-Sheet */
-  .sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 20; display: flex; align-items: flex-end; justify-content: center; }
+  .sheet-bg { position: fixed; inset: 0; background: var(--backdrop); z-index: 20; display: flex; align-items: flex-end; justify-content: center; }
   .sheet { background: var(--bg); width: 100%; max-width: 560px; max-height: 92vh; overflow-y: auto;
     border-radius: 18px 18px 0 0; padding: 18px 16px calc(24px + env(safe-area-inset-bottom)); }
   .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
@@ -120,7 +144,6 @@
   .viewseg button { padding: 8px; }
   .card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
   .card-head h2 { margin: 0; }
-  :root { --c-in: #257de0; --c-out: #f47230; --grid: #e7e7e7; --ink2: #666666; }
   .legend { display: flex; gap: 16px; font-size: 13px; color: var(--ink2); margin-bottom: 6px; }
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
   .readout { font-size: 13px; color: var(--ink2); min-height: 18px; margin-bottom: 4px; }
@@ -138,12 +161,20 @@
   .goal small { display: block; color: var(--muted); font-size: 13px; margin-top: 4px; }
   .goal .bar { height: 10px; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-  .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 6px 6px 6px 12px; font-size: 14px; }
-  .chip button { border: 0; background: #ececea; border-radius: 50%; width: 22px; height: 22px; cursor: pointer; line-height: 1; font-size: 14px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--field); border-radius: 999px; padding: 6px 6px 6px 12px; font-size: 14px; }
+  .chip button { border: 0; background: var(--track); color: var(--ink); border-radius: 50%; width: 22px; height: 22px; cursor: pointer; line-height: 1; font-size: 14px; }
   .inline-form { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 8px; margin-top: 12px; }
   .inline-form .btn { margin: 0; padding: 0 16px; }
+  #txSheet { z-index: 30; }
+  .offline { background: #f2a600; color: #111; font-size: 13px; font-weight: 600; text-align: center; padding: 6px 12px; margin: 10px -16px -10px; }
+  header .wrap + .offline { margin: 10px 0 -10px; }
+  .theme-seg { grid-template-columns: 1fr 1fr 1fr; }
+  .search-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .search-sum { display: flex; justify-content: space-between; font-size: 14px; color: var(--muted); margin: 14px 2px 4px; }
+  .search-sum b { color: var(--ink); }
+  .tx .date { font-size: 12px; color: var(--muted); }
   .toast { position: fixed; left: 50%; bottom: calc(100px + env(safe-area-inset-bottom)); transform: translateX(-50%);
-    background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 10px; z-index: 40; font-size: 14px; }
+    background: var(--btn); color: var(--btn-ink); padding: 10px 16px; border-radius: 10px; z-index: 40; font-size: 14px; }
 </style>
 </head>
 <body>
@@ -182,10 +213,14 @@
     <div class="wrap">
       <h1>Finanztracker</h1>
       <select id="scopeSelect" class="scope" aria-label="Bereich"></select>
+      <button class="icon-btn" id="searchBtn" aria-label="Suchen">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      </button>
       <button class="icon-btn" id="settingsBtn" aria-label="Einstellungen">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
       </button>
     </div>
+    <div id="offlineBar" class="offline hidden">Offline – Änderungen werden synchronisiert, sobald du wieder online bist.</div>
   </header>
 
   <main class="wrap">
@@ -354,6 +389,15 @@
     </div>
 
     <div class="card">
+      <h2>Darstellung</h2>
+      <div class="seg theme-seg" id="themeSeg">
+        <button type="button" data-theme="auto">Automatisch</button>
+        <button type="button" data-theme="light">Hell</button>
+        <button type="button" data-theme="dark">Dunkel</button>
+      </div>
+    </div>
+
+    <div class="card">
       <h2>Konto</h2>
       <div id="accountInfo" style="font-size:14px"></div>
       <button class="btn secondary" id="exportBtn">Aktuellen Monat als CSV exportieren</button>
@@ -479,6 +523,35 @@
       <button class="btn secondary" type="button" id="goalEditBtn">Ziel bearbeiten</button>
     </form>
     <div id="depMsg" class="msg err hidden"></div>
+  </div>
+</div>
+
+<!-- ============ Suche ============ -->
+<div id="searchSheet" class="sheet-bg hidden">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="searchTitle" style="min-height:70vh">
+    <div class="sheet-head">
+      <h2 id="searchTitle">Suchen</h2>
+      <button class="icon-btn" data-close aria-label="Schließen">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <input id="searchText" type="search" placeholder="Notiz, Kategorie oder Betrag, z. B. Edeka" autocomplete="off" style="margin-top:12px" enterkeyhint="search">
+    <div class="search-filters">
+      <select id="searchRange" aria-label="Zeitraum">
+        <option value="month">Angezeigter Monat</option>
+        <option value="year" selected>Dieses Jahr</option>
+        <option value="12">Letzte 12 Monate</option>
+        <option value="all">Alles</option>
+      </select>
+      <select id="searchKind" aria-label="Art">
+        <option value="">Alle Buchungen</option>
+        <option value="expense">Nur Ausgaben</option>
+        <option value="income">Nur Einnahmen</option>
+      </select>
+      <select id="searchCat" aria-label="Kategorie" style="grid-column: 1 / -1"></select>
+    </div>
+    <div id="searchSum" class="search-sum"></div>
+    <div id="searchResults"></div>
   </div>
 </div>
 
