@@ -1,7 +1,7 @@
 // Service Worker: hält die App-Dateien und die Firebase-Bibliothek bereit,
 // damit die App auch ohne Internet startet. Finanzdaten speichert Firebase selbst.
 // Bei jeder Änderung an den App-Dateien die Versionsnummer erhöhen.
-const CACHE = "finanztracker-v4";
+const CACHE = "finanztracker-v5";
 const FB = "https://www.gstatic.com/firebasejs/13.4.0/";
 const FILES = [
   "./", "./index.html", "./app.js", "./config.js", "./manifest.webmanifest",

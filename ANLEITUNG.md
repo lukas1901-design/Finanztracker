@@ -117,7 +117,7 @@ Schritt 3 schützen die Daten.
 
 ### Dunkler Modus
 
-- **Zahnrad → Darstellung:** Automatisch (folgt der Handy-Einstellung), Hell oder Dunkel.
+- **Zahnrad → Darstellung:** System (folgt der Handy-Einstellung), Hell oder Dunkel.
 
 **Wichtig nach Updates:** Wenn sich die Datei `firestore.rules` ändert, muss ihr Inhalt
 erneut in der Firebase-Konsole unter Firestore → Regeln eingefügt und veröffentlicht werden.
