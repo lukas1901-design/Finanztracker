@@ -7,7 +7,7 @@ import {
   updateProfile, sendPasswordResetEmail, signOut,
 } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
 import {
-  getFirestore, collection, doc, query, where, getDoc, getDocs, addDoc, updateDoc, deleteDoc,
+  getFirestore, collection, doc, query, where, getDoc, getDocs, addDoc, setDoc, updateDoc, deleteDoc,
   writeBatch, serverTimestamp, arrayUnion, arrayRemove, deleteField,
 } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
 
@@ -37,6 +37,7 @@ function toast(text) {
 function parseAmount(str) {
   let s = String(str).trim().replace(/\s|€/g, "");
   if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");   // 1.234,56 -> 1234.56
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");      // 2.850 -> 2850
   const n = Number(s);
   return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN;
 }
@@ -82,7 +83,11 @@ const state = {
   scope: "private",   // "private" oder Haushalts-ID
   month: firstOfMonth(new Date()),
   tx: [],
+  rules: [],          // Fixbeträge im aktuellen Bereich
+  pending: [],        // in diesem Monat noch nicht fällige Fixbeträge
   editing: null,
+  ruleEditing: null,
+  ruleKind: "expense",
   kind: "expense",
   started: false,
 };
@@ -143,7 +148,7 @@ onAuthStateChanged(auth, (user) => {
     state.user = user;
     startApp();
   } else {
-    state.user = null; state.started = false; state.households = []; state.tx = [];
+    state.user = null; state.started = false; state.households = []; state.tx = []; state.rules = []; state.pending = [];
     show($("appView"), false); show($("authView"));
     setAuthMode("login");
   }
@@ -182,19 +187,69 @@ function renderScopeSelects() {
   $("scopeSelect").innerHTML = opts;
   $("scopeSelect").value = state.scope;
   $("txScope").innerHTML = opts;
+  $("ruleScope").innerHTML = opts;
 }
 
 $("scopeSelect").onchange = (e) => { setScope(e.target.value); refresh(); };
 $("prevMonth").onclick = () => { state.month = new Date(state.month.getFullYear(), state.month.getMonth() - 1, 1); refresh(); };
 $("nextMonth").onclick = () => { state.month = new Date(state.month.getFullYear(), state.month.getMonth() + 1, 1); refresh(); };
 
-async function refresh() {
-  $("monthLabel").textContent = state.month.toLocaleDateString("de-DE", { month: "long", year: "numeric" });
-  const month = isoDate(state.month).slice(0, 7);
+// ------------------------------------------------------------------
+//  Fixbeträge: Hilfsfunktionen
+// ------------------------------------------------------------------
+const thisMonth = () => isoDate(new Date()).slice(0, 7);
+const daysInMonth = (month) => { const [y, m] = month.split("-").map(Number); return new Date(y, m, 0).getDate(); };
+const ruleDate = (rule, month) => `${month}-${String(Math.min(rule.dayOfMonth, daysInMonth(month))).padStart(2, "0")}`;
+const ruleActive = (rule, month) =>
+  rule.startMonth <= month && (!rule.endMonth || rule.endMonth >= month) && !(rule.skipMonths || []).includes(month);
+// Ist der Fixbetrag in diesem Monat schon fällig (Tag erreicht)?
+function ruleDue(rule, month) {
+  const cur = thisMonth();
+  if (month < cur) return true;
+  if (month > cur) return false;
+  return new Date().getDate() >= Math.min(rule.dayOfMonth, daysInMonth(month));
+}
+// Bucht einen Fixbetrag für einen Monat. Feste Dokument-ID verhindert Doppelbuchungen.
+function bookRecurring(rule, month) {
+  return setDoc(doc(db, "transactions", `${rule.id}_${month}`), {
+    userId: rule.userId,
+    householdId: rule.householdId ?? null,
+    kind: rule.kind,
+    amount: rule.amount,
+    category: rule.category,
+    note: rule.note ?? null,
+    bookedOn: ruleDate(rule, month),
+    month,
+    recurringId: rule.id,
+    createdAt: serverTimestamp(),
+  });
+}
+
+async function loadTx(month) {
   const col = collection(db, "transactions");
   const q = state.scope === "private"
     ? query(col, where("userId", "==", state.user.uid), where("householdId", "==", null), where("month", "==", month))
     : query(col, where("householdId", "==", state.scope), where("month", "==", month));
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => {
+    const t = d.data();
+    return { id: d.id, ...t, created: t.createdAt?.toMillis?.() ?? 0 };
+  }).sort((a, b) => b.bookedOn.localeCompare(a.bookedOn) || b.created - a.created);
+}
+
+async function loadRules() {
+  const col = collection(db, "recurring");
+  const q = state.scope === "private"
+    ? query(col, where("userId", "==", state.user.uid), where("householdId", "==", null))
+    : query(col, where("householdId", "==", state.scope));
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => (a.kind === b.kind ? b.amount - a.amount : a.kind === "income" ? -1 : 1));
+}
+
+async function refresh() {
+  $("monthLabel").textContent = state.month.toLocaleDateString("de-DE", { month: "long", year: "numeric" });
+  const month = isoDate(state.month).slice(0, 7);
   try {
     // Mitgliederliste aktuell halten (falls inzwischen jemand beigetreten ist)
     const hh = currentHousehold();
@@ -202,19 +257,31 @@ async function refresh() {
       const fresh = await getDoc(doc(db, "households", hh.id));
       if (fresh.exists()) Object.assign(hh, fresh.data());
     }
-    const snap = await getDocs(q);
-    state.tx = snap.docs.map((d) => {
-      const t = d.data();
-      return { id: d.id, ...t, created: t.createdAt?.toMillis?.() ?? 0 };
-    }).sort((a, b) => b.bookedOn.localeCompare(a.bookedOn) || b.created - a.created);
+    const [tx, rules] = await Promise.all([loadTx(month), loadRules()]);
+    state.tx = tx;
+    state.rules = rules;
+
+    // Fällige Fixbeträge automatisch buchen, noch nicht fällige als "geplant" merken
+    state.pending = [];
+    const toBook = [];
+    for (const r of rules) {
+      if (!ruleActive(r, month) || tx.some((t) => t.recurringId === r.id)) continue;
+      if (ruleDue(r, month)) toBook.push(r); else state.pending.push(r);
+    }
+    if (toBook.length) {
+      await Promise.all(toBook.map((r) => bookRecurring(r, month)));
+      state.tx = await loadTx(month);
+      toast(toBook.length === 1 ? "1 Fixbetrag automatisch gebucht" : `${toBook.length} Fixbeträge automatisch gebucht`);
+    }
   } catch (err) {
-    state.tx = [];
+    state.tx = state.tx || [];
     toast(errText(err));
   }
   render();
 }
 
 function render() {
+  const month = isoDate(state.month).slice(0, 7);
   let inc = 0, out = 0; const byCat = {};
   for (const t of state.tx) {
     if (t.kind === "income") inc += t.amount;
@@ -226,6 +293,31 @@ function render() {
   $("sumBal").textContent = fmt(bal);
   $("sumBal").className = bal < -0.004 ? "neg" : bal > 0.004 ? "pos" : "";
 
+  // Prognose: was bis Monatsende noch automatisch gebucht wird
+  const pIn = state.pending.filter((r) => r.kind === "income").reduce((s, r) => s + r.amount, 0);
+  const pOut = state.pending.filter((r) => r.kind === "expense").reduce((s, r) => s + r.amount, 0);
+  show($("forecast"), state.pending.length > 0);
+  if (state.pending.length) {
+    const fc = bal + pIn - pOut;
+    $("forecast").innerHTML = `<span>Noch geplant: ${pIn ? `<span class="pos">+${fmt(pIn)}</span> ` : ""}${pOut ? `<span class="neg">−${fmt(pOut)}</span>` : ""}</span>
+      <span>Prognose: <b class="${fc < 0 ? "neg" : "pos"}">${fmt(fc)}</b></span>`;
+  }
+
+  // Fixkosten-Übersicht
+  const active = state.rules.filter((r) => ruleActive(r, month) || (r.startMonth <= month && (!r.endMonth || r.endMonth >= month)));
+  if (!active.length) {
+    $("fixSummary").innerHTML = `<span style="color:var(--muted)">Noch keine Fixbeträge. Lege z. B. Gehalt, Miete oder Handyvertrag an – sie werden dann jeden Monat automatisch gebucht.</span>`;
+  } else {
+    const fIn = active.filter((r) => r.kind === "income").reduce((s, r) => s + r.amount, 0);
+    const fOut = active.filter((r) => r.kind === "expense").reduce((s, r) => s + r.amount, 0);
+    $("fixSummary").innerHTML = `
+      <div class="summary">
+        <div><small>Fixe Einnahmen</small><b class="pos">${fmt(fIn)}</b></div>
+        <div><small>Fixkosten</small><b class="neg">${fmt(fOut)}</b></div>
+        <div><small>Frei verfügbar</small><b class="${fIn - fOut < 0 ? "neg" : ""}">${fmt(fIn - fOut)}</b></div>
+      </div>`;
+  }
+
   const cats = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
   show($("catCard"), cats.length > 0);
   const max = cats[0]?.[1] || 1;
@@ -235,13 +327,21 @@ function render() {
       <div class="bar"><span style="width:${Math.max(2, (v / max) * 100)}%"></span></div>
     </div>`).join("");
 
-  if (!state.tx.length) {
+  // Liste: gebuchte + geplante Einträge, nach Datum
+  const hh = currentHousehold();
+  const items = state.tx.map((t) => ({ ...t, planned: false }))
+    .concat(state.pending.map((r) => ({
+      id: r.id, planned: true, kind: r.kind, amount: r.amount, category: r.category, note: r.note,
+      userId: r.userId, bookedOn: ruleDate(r, month), recurringId: r.id, created: 0,
+    })))
+    .sort((a, b) => b.bookedOn.localeCompare(a.bookedOn) || a.planned - b.planned || b.created - a.created);
+
+  if (!items.length) {
     $("txList").innerHTML = `<div class="empty">Noch keine Buchungen in diesem Monat.<br>Tippe auf <b>+</b>, um loszulegen.</div>`;
     return;
   }
-  const hh = currentHousehold();
   let html = "", lastDay = "";
-  for (const t of state.tx) {
+  for (const t of items) {
     if (t.bookedOn !== lastDay) {
       lastDay = t.bookedOn;
       const d = new Date(t.bookedOn + "T12:00:00");
@@ -249,10 +349,11 @@ function render() {
     }
     const who = hh ? (t.userId === state.user.uid ? "Ich" : (hh.memberNames?.[t.userId] || "Ehemaliges Mitglied")) : "";
     const sub = [who, t.note].filter(Boolean).map(esc).join(" · ");
+    const badge = t.planned ? '<span class="badge">geplant</span>' : t.recurringId ? '<span class="badge">fix</span>' : "";
     html += `
-      <button class="tx" data-id="${esc(t.id)}">
+      <button class="tx${t.planned ? " planned" : ""}" data-id="${esc(t.id)}" data-planned="${t.planned ? 1 : ""}">
         <div class="main">
-          <div class="cat">${esc(t.category)}</div>
+          <div class="cat">${esc(t.category)}${badge}</div>
           ${sub ? `<div class="note">${sub}</div>` : ""}
         </div>
         <div class="amt ${t.kind === "income" ? "pos" : "neg"}">${t.kind === "income" ? "+" : "−"}${fmt(t.amount)}</div>
@@ -263,6 +364,11 @@ function render() {
 
 $("txList").onclick = (e) => {
   const b = e.target.closest(".tx"); if (!b) return;
+  if (b.dataset.planned) {
+    const r = state.rules.find((x) => x.id === b.dataset.id);
+    if (r) openRule(r);
+    return;
+  }
   const t = state.tx.find((x) => x.id === b.dataset.id);
   if (t) openTx(t);
 };
@@ -270,27 +376,43 @@ $("txList").onclick = (e) => {
 // ------------------------------------------------------------------
 //  Buchung anlegen / bearbeiten / löschen
 // ------------------------------------------------------------------
-function setKind(kind, keepCategory) {
-  state.kind = kind;
-  document.querySelectorAll(".seg button").forEach((b) => b.classList.toggle("on", b.dataset.kind === kind));
-  $("txCategory").innerHTML = CATEGORIES[kind].map((c) => `<option>${esc(c)}</option>`).join("");
-  if (keepCategory) {
-    if (!CATEGORIES[kind].includes(keepCategory)) $("txCategory").insertAdjacentHTML("beforeend", `<option>${esc(keepCategory)}</option>`);
-    $("txCategory").value = keepCategory;
+function fillCategories(select, kind, keep) {
+  select.innerHTML = CATEGORIES[kind].map((c) => `<option>${esc(c)}</option>`).join("");
+  if (keep) {
+    if (!CATEGORIES[kind].includes(keep)) select.insertAdjacentHTML("beforeend", `<option>${esc(keep)}</option>`);
+    select.value = keep;
   }
 }
-document.querySelectorAll(".seg button").forEach((b) => (b.onclick = () => setKind(b.dataset.kind)));
+function setKind(kind, keepCategory) {
+  state.kind = kind;
+  document.querySelectorAll("#txSeg button").forEach((b) => b.classList.toggle("on", b.dataset.kind === kind));
+  fillCategories($("txCategory"), kind, keepCategory);
+}
+document.querySelectorAll("#txSeg button").forEach((b) => (b.onclick = () => setKind(b.dataset.kind)));
 
 function openTx(t = null) {
   state.editing = t;
   $("txTitle").textContent = t ? "Buchung bearbeiten" : "Neue Buchung";
   setKind(t?.kind || "expense", t?.category);
   $("txAmount").value = t ? t.amount.toFixed(2).replace(".", ",") : "";
-  $("txDate").value = t?.bookedOn || isoDate(new Date());
+  // Neue Buchung: im angezeigten Monat (heute, falls aktueller Monat)
+  const viewMonth = isoDate(state.month).slice(0, 7);
+  const defaultDate = viewMonth === thisMonth() ? isoDate(new Date()) : `${viewMonth}-01`;
+  $("txDate").value = t?.bookedOn || defaultDate;
   $("txNote").value = t?.note || "";
   $("txScope").value = t ? (t.householdId || "private") : state.scope;
-  // Fremde Finanztrackerungen können nicht ins Private verschoben werden
-  $("txScope").disabled = !!t && t.userId !== state.user.uid;
+  const fromRule = !!t?.recurringId;
+  // Fremde Buchungen und automatische Buchungen bleiben in ihrem Bereich
+  $("txScope").disabled = !!t && (t.userId !== state.user.uid || fromRule);
+  // Automatische Buchungen bleiben in ihrem Monat
+  $("txDate").min = fromRule ? `${t.month}-01` : "";
+  $("txDate").max = fromRule ? `${t.month}-${daysInMonth(t.month)}` : "";
+  $("txRepeat").checked = false;
+  show($("repeatRow"), !t);
+  const rule = fromRule && state.rules.find((r) => r.id === t.recurringId);
+  message($("txRecurringInfo"), fromRule
+    ? `Automatisch gebucht${rule?.note ? ` aus „${rule.note}“` : ""}. Änderungen gelten nur für diesen Monat. Den Fixbetrag selbst änderst du unter „Fixkosten & Gehalt → Verwalten“.`
+    : "");
   show($("txDelete"), !!t);
   message($("txMsg"), "");
   show($("txSheet"));
@@ -304,6 +426,9 @@ $("txForm").onsubmit = async (e) => {
   if (!(amount > 0)) return message($("txMsg"), "Bitte einen gültigen Betrag eingeben.", true);
   const bookedOn = $("txDate").value;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(bookedOn)) return message($("txMsg"), "Bitte ein Datum wählen.", true);
+  const ed = state.editing;
+  if (ed?.recurringId && bookedOn.slice(0, 7) !== ed.month)
+    return message($("txMsg"), "Automatische Buchungen bleiben in ihrem Monat. Bitte ein Datum im selben Monat wählen.", true);
   const scope = $("txScope").value;
   const row = {
     kind: state.kind,
@@ -316,10 +441,24 @@ $("txForm").onsubmit = async (e) => {
   };
   $("txSave").disabled = true;
   try {
-    if (state.editing) await updateDoc(doc(db, "transactions", state.editing.id), row);
-    else await addDoc(collection(db, "transactions"), { ...row, userId: state.user.uid, createdAt: serverTimestamp() });
+    if (ed) {
+      await updateDoc(doc(db, "transactions", ed.id), row);
+      toast("Gespeichert");
+    } else if ($("txRepeat").checked) {
+      // Als Fixbetrag anlegen; die Buchung für diesen Monat entsteht daraus
+      const rule = {
+        userId: state.user.uid, householdId: row.householdId, kind: row.kind, amount: row.amount,
+        category: row.category, note: row.note, dayOfMonth: Number(bookedOn.slice(8, 10)),
+        startMonth: row.month, endMonth: null, skipMonths: [], createdAt: serverTimestamp(),
+      };
+      const ref = await addDoc(collection(db, "recurring"), rule);
+      if (ruleDue(rule, row.month)) await bookRecurring({ ...rule, id: ref.id }, row.month);
+      toast("Fixbetrag angelegt – wird jeden Monat gebucht");
+    } else {
+      await addDoc(collection(db, "transactions"), { ...row, userId: state.user.uid, createdAt: serverTimestamp() });
+      toast("Buchung hinzugefügt");
+    }
     show($("txSheet"), false);
-    toast(state.editing ? "Gespeichert" : "Buchung hinzugefügt");
     refresh();
   } catch (err) {
     message($("txMsg"), errText(err), true);
@@ -329,13 +468,145 @@ $("txForm").onsubmit = async (e) => {
 };
 
 $("txDelete").onclick = async () => {
-  if (!state.editing || !confirm("Diese Buchung wirklich löschen?")) return;
+  const t = state.editing;
+  if (!t) return;
+  const msg = t.recurringId
+    ? "Diese automatische Buchung für diesen Monat löschen? Der Fixbetrag läuft in den anderen Monaten weiter."
+    : "Diese Buchung wirklich löschen?";
+  if (!confirm(msg)) return;
   try {
-    await deleteDoc(doc(db, "transactions", state.editing.id));
+    await deleteDoc(doc(db, "transactions", t.id));
+    // Merken, dass dieser Monat übersprungen werden soll (sonst würde neu gebucht)
+    if (t.recurringId && state.rules.some((r) => r.id === t.recurringId)) {
+      await updateDoc(doc(db, "recurring", t.recurringId), { skipMonths: arrayUnion(t.month) });
+    }
     show($("txSheet"), false);
     toast("Gelöscht");
     refresh();
   } catch (err) { message($("txMsg"), errText(err), true); }
+};
+
+// ------------------------------------------------------------------
+//  Fixbeträge verwalten
+// ------------------------------------------------------------------
+function scopeName(id) {
+  return id === "private" || !id ? "🔒 Privat" : `🏠 ${state.households.find((h) => h.id === id)?.name || "Haushalt"}`;
+}
+
+function renderFixList() {
+  $("fixScopeName").textContent = scopeName(state.scope);
+  const cur = thisMonth();
+  if (!state.rules.length) {
+    $("fixList").innerHTML = `<div style="color:var(--muted); font-size:14px">Noch keine Fixbeträge in diesem Bereich.</div>`;
+    return;
+  }
+  $("fixList").innerHTML = state.rules.map((r) => {
+    const ended = r.endMonth && r.endMonth < cur;
+    const future = r.startMonth > cur;
+    const until = r.endMonth ? ` · bis ${monthLabel(r.endMonth)}` : "";
+    const from = future ? ` · ab ${monthLabel(r.startMonth)}` : "";
+    return `
+      <button class="fix-row" data-id="${esc(r.id)}" style="${ended ? "opacity:.5" : ""}">
+        <div>
+          <div style="font-weight:600">${esc(r.note || r.category)}${ended ? '<span class="badge">beendet</span>' : ""}</div>
+          <small>${esc(r.category)} · am ${r.dayOfMonth}.${from}${until}</small>
+        </div>
+        <div class="amt ${r.kind === "income" ? "pos" : "neg"}" style="font-weight:700; white-space:nowrap">${r.kind === "income" ? "+" : "−"}${fmt(r.amount)}</div>
+      </button>`;
+  }).join("");
+}
+function monthLabel(m) {
+  const [y, mo] = m.split("-").map(Number);
+  return new Date(y, mo - 1, 1).toLocaleDateString("de-DE", { month: "short", year: "numeric" });
+}
+
+$("manageFixBtn").onclick = () => { renderFixList(); show($("fixSheet")); };
+$("fixList").onclick = (e) => {
+  const b = e.target.closest(".fix-row"); if (!b) return;
+  const r = state.rules.find((x) => x.id === b.dataset.id);
+  if (r) openRule(r);
+};
+$("addRuleBtn").onclick = () => openRule();
+
+$("ruleDay").innerHTML = Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}">${i + 1}.</option>`).join("");
+
+function setRuleKind(kind, keep) {
+  state.ruleKind = kind;
+  document.querySelectorAll("#ruleSeg button").forEach((b) => b.classList.toggle("on", b.dataset.kind === kind));
+  fillCategories($("ruleCategory"), kind, keep || (kind === "income" ? "Gehalt" : "Wohnen"));
+}
+document.querySelectorAll("#ruleSeg button").forEach((b) => (b.onclick = () => setRuleKind(b.dataset.kind)));
+
+function openRule(r = null) {
+  state.ruleEditing = r;
+  $("ruleTitle").textContent = r ? "Fixbetrag bearbeiten" : "Neuer Fixbetrag";
+  setRuleKind(r?.kind || "expense", r?.category);
+  $("ruleNote").value = r?.note || "";
+  $("ruleAmount").value = r ? r.amount.toFixed(2).replace(".", ",") : "";
+  $("ruleDay").value = String(r?.dayOfMonth || 1);
+  $("ruleScope").value = r ? (r.householdId || "private") : state.scope;
+  $("ruleScope").disabled = !!r;
+  $("ruleStart").value = r?.startMonth || thisMonth();
+  $("ruleEnd").value = r?.endMonth || "";
+  show($("ruleDelete"), !!r);
+  message($("ruleMsg"), "");
+  show($("ruleSheet"));
+}
+
+$("ruleForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const amount = parseAmount($("ruleAmount").value);
+  if (!(amount > 0)) return message($("ruleMsg"), "Bitte einen gültigen Betrag eingeben.", true);
+  const startMonth = $("ruleStart").value;
+  const endMonth = $("ruleEnd").value || null;
+  if (!/^\d{4}-\d{2}$/.test(startMonth)) return message($("ruleMsg"), "Bitte „Ab Monat“ angeben (Format JJJJ-MM).", true);
+  if (endMonth && (!/^\d{4}-\d{2}$/.test(endMonth) || endMonth < startMonth))
+    return message($("ruleMsg"), "„Bis Monat“ muss nach „Ab Monat“ liegen.", true);
+  const scope = $("ruleScope").value;
+  const data = {
+    kind: state.ruleKind,
+    amount,
+    category: $("ruleCategory").value,
+    note: $("ruleNote").value.trim() || null,
+    dayOfMonth: Number($("ruleDay").value),
+    startMonth,
+    endMonth,
+  };
+  $("ruleSave").disabled = true;
+  try {
+    const r = state.ruleEditing;
+    if (r) {
+      await updateDoc(doc(db, "recurring", r.id), data);
+      toast("Fixbetrag gespeichert – gilt für noch nicht gebuchte Monate");
+    } else {
+      await addDoc(collection(db, "recurring"), {
+        ...data, userId: state.user.uid, householdId: scope === "private" ? null : scope,
+        skipMonths: [], createdAt: serverTimestamp(),
+      });
+      toast("Fixbetrag angelegt");
+      // Falls in anderem Bereich angelegt: dorthin wechseln, damit man ihn sieht
+      if (scope !== state.scope) { setScope(scope); $("scopeSelect").value = scope; }
+    }
+    show($("ruleSheet"), false);
+    await refresh();
+    renderFixList();
+  } catch (err) {
+    message($("ruleMsg"), errText(err), true);
+  } finally {
+    $("ruleSave").disabled = false;
+  }
+};
+
+$("ruleDelete").onclick = async () => {
+  const r = state.ruleEditing;
+  if (!r || !confirm(`Fixbetrag „${r.note || r.category}“ löschen? Bereits gebuchte Monate bleiben erhalten, künftig wird nichts mehr automatisch gebucht.`)) return;
+  try {
+    await deleteDoc(doc(db, "recurring", r.id));
+    show($("ruleSheet"), false);
+    toast("Fixbetrag gelöscht");
+    await refresh();
+    renderFixList();
+  } catch (err) { message($("ruleMsg"), errText(err), true); }
 };
 
 // ------------------------------------------------------------------
@@ -380,7 +651,14 @@ async function deleteHousehold(h) {
     snap.docs.slice(i, i + 100).forEach((d) => b.delete(d.ref));
     await b.commit();
   }
-  // 2. Einladung und Haushalt löschen
+  // 2. Fixbeträge des Haushalts löschen
+  const rs = await getDocs(query(collection(db, "recurring"), where("householdId", "==", h.id)));
+  for (let i = 0; i < rs.docs.length; i += 100) {
+    const b = writeBatch(db);
+    rs.docs.slice(i, i + 100).forEach((d) => b.delete(d.ref));
+    await b.commit();
+  }
+  // 3. Einladung und Haushalt löschen
   const b = writeBatch(db);
   b.delete(doc(db, "invites", h.inviteCode));
   b.delete(doc(db, "households", h.id));

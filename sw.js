@@ -1,7 +1,7 @@
 // Service Worker: hält die App-Dateien bereit, damit sie sich wie eine
 // installierte App startet. Finanzdaten werden NICHT zwischengespeichert.
 // Bei jeder Änderung an den App-Dateien die Versionsnummer erhöhen.
-const CACHE = "finanztracker-v1";
+const CACHE = "finanztracker-v2";
 const FILES = [
   "./", "./index.html", "./app.js", "./config.js", "./manifest.webmanifest",
   "./icon-180.png", "./icon-192.png", "./icon-512.png",

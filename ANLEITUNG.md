@@ -32,7 +32,7 @@ Die App besteht aus zwei Teilen:
 
 Diese Regeln sorgen dafür, dass
 - private Buchungen nur der Ersteller sieht,
-- Finanztrackerungen nur die Mitglieder dieses Haushalts sehen,
+- Haushaltsbuchungen nur die Mitglieder dieses Haushalts sehen,
 - man einem Haushalt nur mit dem richtigen Einladungscode beitreten kann.
 
 ## Schritt 4 – App mit Firebase verbinden
@@ -71,6 +71,21 @@ Schritt 3 schützen die Daten.
   Diese erstellen sich ein eigenes Konto und treten mit dem Code bei.
 - Im Haushalt siehst du bei jeder Buchung, wer sie eingetragen hat.
 - **CSV-Export** des angezeigten Monats, z. B. für Excel.
+
+### Fixkosten & Gehalt (Daueraufträge)
+
+- Auf der Startseite bei **Fixkosten & Gehalt → Verwalten** legst du wiederkehrende Beträge an,
+  z. B. Gehalt (Einnahme am 1.), Miete, Versicherungen, Handyvertrag, Abos.
+- Alternativ beim Anlegen einer Buchung den Haken **„Jeden Monat automatisch buchen“** setzen.
+- Sobald der gewählte Tag erreicht ist, bucht die App den Betrag automatisch, und zwar beim
+  nächsten Öffnen. Noch nicht fällige Beträge erscheinen grau als **geplant**, und oben steht
+  eine **Prognose** für das Monatsende.
+- Eine automatische Buchung kannst du für einen einzelnen Monat ändern oder löschen.
+  Die anderen Monate bleiben davon unberührt.
+- Mit **„Bis Monat“** endet ein Fixbetrag automatisch, z. B. bei einem gekündigten Vertrag.
+
+**Wichtig nach Updates:** Wenn sich die Datei `firestore.rules` ändert, muss ihr Inhalt
+erneut in der Firebase-Konsole unter Firestore → Regeln eingefügt und veröffentlicht werden.
 
 ## Gut zu wissen
 

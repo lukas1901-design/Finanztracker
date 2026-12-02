@@ -81,6 +81,9 @@
   .seg button { border: 0; background: #fff; padding: 11px; cursor: pointer; font-weight: 600; }
   .seg button.on { background: var(--ink); color: #fff; }
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .row2 > * { min-width: 0; }
+  input, select { min-width: 0; max-width: 100%; }
+  input[type=date], input[type=month] { -webkit-appearance: none; appearance: none; min-height: 46px; }
   .msg { font-size: 14px; margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #f0f0ee; }
   .msg.err { background: #fbeaea; color: var(--neg); }
   .link { background: none; border: 0; color: var(--ink); text-decoration: underline; cursor: pointer; padding: 0; font-size: 14px; }
@@ -103,6 +106,16 @@
   .hh:first-child { border-top: 0; }
   .hh .code { font-family: ui-monospace, Menlo, monospace; font-size: 18px; letter-spacing: 2px; }
   .hh-actions { display: flex; gap: 14px; margin-top: 6px; flex-wrap: wrap; }
+  .check { display: flex; gap: 10px; align-items: center; color: var(--ink); font-size: 15px; font-weight: 500; margin-top: 16px; cursor: pointer; }
+  .check input { width: 22px; height: 22px; margin: 0; accent-color: var(--ink); }
+  .forecast { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+  .forecast b { color: var(--ink); }
+  .tx.planned { opacity: .5; border-style: dashed; }
+  .badge { display: inline-block; font-size: 11px; font-weight: 600; border: 1px solid currentColor; border-radius: 6px; padding: 0 5px; margin-left: 6px; vertical-align: 1px; color: var(--muted); }
+  .fix-row { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); cursor: pointer; width: 100%; background: none; border-left: 0; border-right: 0; border-bottom: 0; text-align: left; }
+  .fix-row:first-child { border-top: 0; }
+  .fix-row small { display: block; color: var(--muted); font-size: 13px; }
+  .hint { color: var(--muted); font-size: 14px; margin: 6px 0 12px; }
   .toast { position: fixed; left: 50%; bottom: calc(100px + env(safe-area-inset-bottom)); transform: translateX(-50%);
     background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 10px; z-index: 40; font-size: 14px; }
 </style>
@@ -162,6 +175,15 @@
         <div><small>Ausgaben</small><b id="sumOut" class="neg">–</b></div>
         <div><small>Saldo</small><b id="sumBal">–</b></div>
       </div>
+      <div id="forecast" class="forecast hidden"></div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center">
+        <h2 style="margin:0">Fixkosten &amp; Gehalt</h2>
+        <button class="link" id="manageFixBtn">Verwalten</button>
+      </div>
+      <div id="fixSummary" style="font-size:14px; margin-top:8px"></div>
     </div>
 
     <div class="card" id="catCard">
@@ -185,7 +207,7 @@
       </button>
     </div>
     <form id="txForm">
-      <div class="seg" style="margin-top:12px">
+      <div class="seg" id="txSeg" style="margin-top:12px">
         <button type="button" data-kind="expense" class="on">Ausgabe</button>
         <button type="button" data-kind="income">Einnahme</button>
       </div>
@@ -205,6 +227,8 @@
       <select id="txScope"></select>
       <label for="txNote">Notiz (optional)</label>
       <input id="txNote" maxlength="200" autocomplete="off">
+      <label class="check" id="repeatRow"><input type="checkbox" id="txRepeat"> Jeden Monat automatisch buchen</label>
+      <div id="txRecurringInfo" class="msg hidden"></div>
       <button class="btn" type="submit" id="txSave">Speichern</button>
       <button class="btn danger hidden" type="button" id="txDelete">Buchung löschen</button>
     </form>
@@ -250,6 +274,68 @@
       <button class="btn secondary" id="exportBtn">Aktuellen Monat als CSV exportieren</button>
       <button class="btn secondary" id="logoutBtn">Abmelden</button>
     </div>
+  </div>
+</div>
+
+<!-- ============ Fixkosten-Liste ============ -->
+<div id="fixSheet" class="sheet-bg hidden">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="fixTitle">
+    <div class="sheet-head">
+      <h2 id="fixTitle">Fixkosten &amp; Gehalt</h2>
+      <button class="icon-btn" data-close aria-label="Schließen">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <p class="hint">Diese Beträge werden jeden Monat am gewählten Tag automatisch gebucht. Bereich: <b id="fixScopeName"></b></p>
+    <div class="card" id="fixListCard"><div id="fixList"></div></div>
+    <button class="btn" id="addRuleBtn">+ Neuer Fixbetrag</button>
+  </div>
+</div>
+
+<!-- ============ Fixbetrag-Formular ============ -->
+<div id="ruleSheet" class="sheet-bg hidden">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="ruleTitle">
+    <div class="sheet-head">
+      <h2 id="ruleTitle">Neuer Fixbetrag</h2>
+      <button class="icon-btn" data-close aria-label="Schließen">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <form id="ruleForm">
+      <div class="seg" id="ruleSeg" style="margin-top:12px">
+        <button type="button" data-kind="expense" class="on">Ausgabe</button>
+        <button type="button" data-kind="income">Einnahme</button>
+      </div>
+      <label for="ruleNote">Bezeichnung</label>
+      <input id="ruleNote" maxlength="200" placeholder="z. B. Miete, Gehalt, Handyvertrag" autocomplete="off" required>
+      <label for="ruleAmount">Betrag in € pro Monat</label>
+      <input id="ruleAmount" inputmode="decimal" placeholder="0,00" required autocomplete="off">
+      <div class="row2">
+        <div>
+          <label for="ruleCategory">Kategorie</label>
+          <select id="ruleCategory"></select>
+        </div>
+        <div>
+          <label for="ruleDay">Am Tag</label>
+          <select id="ruleDay"></select>
+        </div>
+      </div>
+      <label for="ruleScope">Bereich</label>
+      <select id="ruleScope"></select>
+      <div class="row2">
+        <div>
+          <label for="ruleStart">Ab Monat</label>
+          <input id="ruleStart" type="month" required>
+        </div>
+        <div>
+          <label for="ruleEnd">Bis Monat (optional)</label>
+          <input id="ruleEnd" type="month">
+        </div>
+      </div>
+      <button class="btn" type="submit" id="ruleSave">Speichern</button>
+      <button class="btn danger hidden" type="button" id="ruleDelete">Fixbetrag löschen</button>
+    </form>
+    <div id="ruleMsg" class="msg err hidden"></div>
   </div>
 </div>
 
