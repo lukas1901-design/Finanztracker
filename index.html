@@ -116,6 +116,32 @@
   .fix-row:first-child { border-top: 0; }
   .fix-row small { display: block; color: var(--muted); font-size: 13px; }
   .hint { color: var(--muted); font-size: 14px; margin: 6px 0 12px; }
+  .viewseg { margin-top: 14px; }
+  .viewseg button { padding: 8px; }
+  .card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .card-head h2 { margin: 0; }
+  :root { --c-in: #257de0; --c-out: #f47230; --grid: #e7e7e7; --ink2: #666666; }
+  .legend { display: flex; gap: 16px; font-size: 13px; color: var(--ink2); margin-bottom: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+  .readout { font-size: 13px; color: var(--ink2); min-height: 18px; margin-bottom: 4px; }
+  .readout b { color: var(--ink); }
+  .chart svg { display: block; width: 100%; height: auto; touch-action: manipulation; }
+  .ytable { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .ytable th { text-align: right; font-size: 12px; color: var(--muted); font-weight: 600; padding: 4px 0 8px; }
+  .ytable th:first-child, .ytable td:first-child { text-align: left; }
+  .ytable td { text-align: right; padding: 9px 0; border-top: 1px solid var(--line); white-space: nowrap; }
+  .ytable tr.click { cursor: pointer; }
+  .ytable tr.future td { color: var(--muted); }
+  .goal { padding: 12px 0; border-top: 1px solid var(--line); cursor: pointer; width: 100%; background: none; border-left: 0; border-right: 0; border-bottom: 0; text-align: left; display: block; }
+  .goal:first-child { border-top: 0; padding-top: 0; }
+  .goal .row { display: flex; justify-content: space-between; gap: 10px; }
+  .goal small { display: block; color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .goal .bar { height: 10px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 6px 6px 6px 12px; font-size: 14px; }
+  .chip button { border: 0; background: #ececea; border-radius: 50%; width: 22px; height: 22px; cursor: pointer; line-height: 1; font-size: 14px; }
+  .inline-form { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 8px; margin-top: 12px; }
+  .inline-form .btn { margin: 0; padding: 0 16px; }
   .toast { position: fixed; left: 50%; bottom: calc(100px + env(safe-area-inset-bottom)); transform: translateX(-50%);
     background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 10px; z-index: 40; font-size: 14px; }
 </style>
@@ -163,35 +189,83 @@
   </header>
 
   <main class="wrap">
+    <div class="seg viewseg" id="viewSeg">
+      <button type="button" data-view="month" class="on">Monat</button>
+      <button type="button" data-view="year">Jahr</button>
+    </div>
+
     <div class="month">
-      <button id="prevMonth" aria-label="Vorheriger Monat">‹</button>
+      <button id="prevMonth" aria-label="Zurück">‹</button>
       <strong id="monthLabel"></strong>
-      <button id="nextMonth" aria-label="Nächster Monat">›</button>
+      <button id="nextMonth" aria-label="Weiter">›</button>
     </div>
 
-    <div class="card">
-      <div class="summary">
-        <div><small>Einnahmen</small><b id="sumIn" class="pos">–</b></div>
-        <div><small>Ausgaben</small><b id="sumOut" class="neg">–</b></div>
-        <div><small>Saldo</small><b id="sumBal">–</b></div>
+    <!-- ===== Monatsansicht ===== -->
+    <div id="monthView">
+      <div class="card">
+        <div class="summary">
+          <div><small>Einnahmen</small><b id="sumIn" class="pos">–</b></div>
+          <div><small>Ausgaben</small><b id="sumOut" class="neg">–</b></div>
+          <div><small>Saldo</small><b id="sumBal">–</b></div>
+        </div>
+        <div id="forecast" class="forecast hidden"></div>
       </div>
-      <div id="forecast" class="forecast hidden"></div>
-    </div>
 
-    <div class="card">
-      <div style="display:flex; justify-content:space-between; align-items:center">
-        <h2 style="margin:0">Fixkosten &amp; Gehalt</h2>
-        <button class="link" id="manageFixBtn">Verwalten</button>
+      <div class="card">
+        <div class="card-head">
+          <h2>Fixkosten &amp; Gehalt</h2>
+          <button class="link" id="manageFixBtn">Verwalten</button>
+        </div>
+        <div id="fixSummary" style="font-size:14px"></div>
       </div>
-      <div id="fixSummary" style="font-size:14px; margin-top:8px"></div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Sparziele</h2>
+          <button class="link" id="addGoalBtn">+ Neues Ziel</button>
+        </div>
+        <div id="goalList"></div>
+      </div>
+
+      <div class="card" id="catCard">
+        <h2>Ausgaben nach Kategorie</h2>
+        <div id="catBars"></div>
+      </div>
+
+      <div id="txList"></div>
     </div>
 
-    <div class="card" id="catCard">
-      <h2>Ausgaben nach Kategorie</h2>
-      <div id="catBars"></div>
-    </div>
+    <!-- ===== Jahresansicht ===== -->
+    <div id="yearView" class="hidden">
+      <div class="card">
+        <div class="summary">
+          <div><small>Einnahmen</small><b id="ySumIn" class="pos">–</b></div>
+          <div><small>Ausgaben</small><b id="ySumOut" class="neg">–</b></div>
+          <div><small>Saldo</small><b id="ySumBal">–</b></div>
+        </div>
+        <div class="forecast"><span>Ø gespart pro Monat</span><b id="yAvg">–</b></div>
+      </div>
 
-    <div id="txList"></div>
+      <div class="card">
+        <h2>Einnahmen und Ausgaben pro Monat</h2>
+        <div class="legend">
+          <span><i style="background:var(--c-in)"></i>Einnahmen</span>
+          <span><i style="background:var(--c-out)"></i>Ausgaben</span>
+        </div>
+        <div id="yReadout" class="readout"></div>
+        <div id="yChart" class="chart"></div>
+      </div>
+
+      <div class="card" id="yCatCard">
+        <h2>Ausgaben nach Kategorie (Jahr)</h2>
+        <div id="yCatBars"></div>
+      </div>
+
+      <div class="card">
+        <h2>Monate</h2>
+        <table class="ytable" id="yTable"></table>
+      </div>
+    </div>
   </main>
 
   <button class="fab" id="addBtn" aria-label="Buchung hinzufügen">+</button>
@@ -250,6 +324,17 @@
     <div class="card" style="margin-top:12px">
       <h2>Meine Haushalte</h2>
       <div id="hhList"></div>
+    </div>
+
+    <div class="card">
+      <h2>Eigene Kategorien</h2>
+      <p class="hint" style="margin-top:0">Gelten für den Bereich <b id="catScopeName"></b>.</p>
+      <div id="customCatList"></div>
+      <form id="catForm" class="inline-form">
+        <select id="catKind" aria-label="Art"><option value="expense">Ausgabe</option><option value="income">Einnahme</option></select>
+        <input id="catName" placeholder="z. B. Haustier" maxlength="40" required autocomplete="off">
+        <button class="btn" type="submit" aria-label="Kategorie hinzufügen">+</button>
+      </form>
     </div>
 
     <div class="card">
@@ -336,6 +421,64 @@
       <button class="btn danger hidden" type="button" id="ruleDelete">Fixbetrag löschen</button>
     </form>
     <div id="ruleMsg" class="msg err hidden"></div>
+  </div>
+</div>
+
+<!-- ============ Sparziel anlegen / bearbeiten ============ -->
+<div id="goalSheet" class="sheet-bg hidden">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="goalTitle">
+    <div class="sheet-head">
+      <h2 id="goalTitle">Neues Sparziel</h2>
+      <button class="icon-btn" data-close aria-label="Schließen">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <form id="goalForm">
+      <label for="goalName">Name</label>
+      <input id="goalName" maxlength="60" placeholder="z. B. Urlaub, Notgroschen, neues Auto" required autocomplete="off">
+      <label for="goalTarget">Zielbetrag in €</label>
+      <input id="goalTarget" inputmode="decimal" placeholder="0,00" required autocomplete="off">
+      <div class="row2">
+        <div>
+          <label for="goalSaved">Schon gespart in €</label>
+          <input id="goalSaved" inputmode="decimal" placeholder="0,00" autocomplete="off">
+        </div>
+        <div>
+          <label for="goalDeadline">Bis (optional)</label>
+          <input id="goalDeadline" type="month">
+        </div>
+      </div>
+      <label for="goalScope">Bereich</label>
+      <select id="goalScope"></select>
+      <button class="btn" type="submit" id="goalSave">Speichern</button>
+      <button class="btn danger hidden" type="button" id="goalDelete">Sparziel löschen</button>
+    </form>
+    <div id="goalMsg" class="msg err hidden"></div>
+  </div>
+</div>
+
+<!-- ============ Sparziel: ein- / auszahlen ============ -->
+<div id="depositSheet" class="sheet-bg hidden">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="depTitle">
+    <div class="sheet-head">
+      <h2 id="depTitle">Sparziel</h2>
+      <button class="icon-btn" data-close aria-label="Schließen">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="depInfo" class="card" style="margin-top:12px"></div>
+    <form id="depForm">
+      <div class="seg" id="depSeg">
+        <button type="button" data-dir="in" class="on">Einzahlen</button>
+        <button type="button" data-dir="out">Entnehmen</button>
+      </div>
+      <label for="depAmount">Betrag in €</label>
+      <input id="depAmount" inputmode="decimal" placeholder="0,00" required autocomplete="off">
+      <label class="check"><input type="checkbox" id="depBook" checked> <span id="depBookLabel">Auch als Ausgabe „Sparen“ buchen</span></label>
+      <button class="btn" type="submit" id="depSave">Einzahlen</button>
+      <button class="btn secondary" type="button" id="goalEditBtn">Ziel bearbeiten</button>
+    </form>
+    <div id="depMsg" class="msg err hidden"></div>
   </div>
 </div>
 

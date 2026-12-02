@@ -8,13 +8,13 @@ import {
 } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
 import {
   getFirestore, collection, doc, query, where, getDoc, getDocs, addDoc, setDoc, updateDoc, deleteDoc,
-  writeBatch, serverTimestamp, arrayUnion, arrayRemove, deleteField,
+  writeBatch, serverTimestamp, arrayUnion, arrayRemove, deleteField, increment,
 } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
 
 const CATEGORIES = {
   expense: ["Wohnen", "Lebensmittel", "Mobilität", "Versicherungen", "Abos & Verträge",
-            "Freizeit", "Kleidung", "Gesundheit", "Geschenke", "Spenden", "Urlaub", "Sonstiges"],
-  income:  ["Gehalt", "Nebeneinkommen", "Erstattung", "Geschenke", "Sonstiges"],
+            "Freizeit", "Kleidung", "Gesundheit", "Geschenke", "Spenden", "Urlaub", "Sparen", "Sonstiges"],
+  income:  ["Gehalt", "Nebeneinkommen", "Erstattung", "Geschenke", "Sparen", "Sonstiges"],
 };
 
 // ------------------------------------------------------------------
@@ -88,6 +88,15 @@ const state = {
   editing: null,
   ruleEditing: null,
   ruleKind: "expense",
+  view: "month",      // "month" oder "year"
+  year: new Date().getFullYear(),
+  customCats: [],     // eigene Kategorien im aktuellen Bereich
+  goals: [],          // Sparziele im aktuellen Bereich
+  goalEditing: null,
+  depGoal: null,
+  depDir: "in",
+  yearData: null,
+  ySel: null,
   kind: "expense",
   started: false,
 };
@@ -148,7 +157,7 @@ onAuthStateChanged(auth, (user) => {
     state.user = user;
     startApp();
   } else {
-    state.user = null; state.started = false; state.households = []; state.tx = []; state.rules = []; state.pending = [];
+    state.user = null; state.started = false; state.households = []; state.tx = []; state.rules = []; state.pending = []; state.goals = []; state.customCats = []; state.yearData = null;
     show($("appView"), false); show($("authView"));
     setAuthMode("login");
   }
@@ -188,11 +197,28 @@ function renderScopeSelects() {
   $("scopeSelect").value = state.scope;
   $("txScope").innerHTML = opts;
   $("ruleScope").innerHTML = opts;
+  $("goalScope").innerHTML = opts;
 }
 
 $("scopeSelect").onchange = (e) => { setScope(e.target.value); refresh(); };
-$("prevMonth").onclick = () => { state.month = new Date(state.month.getFullYear(), state.month.getMonth() - 1, 1); refresh(); };
-$("nextMonth").onclick = () => { state.month = new Date(state.month.getFullYear(), state.month.getMonth() + 1, 1); refresh(); };
+function step(dir) {
+  if (state.view === "year") state.year += dir;
+  else state.month = new Date(state.month.getFullYear(), state.month.getMonth() + dir, 1);
+  refresh();
+}
+$("prevMonth").onclick = () => step(-1);
+$("nextMonth").onclick = () => step(1);
+
+function setView(view) {
+  state.view = view;
+  if (view === "year") state.year = state.month.getFullYear();
+  document.querySelectorAll("#viewSeg button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
+  show($("monthView"), view === "month");
+  show($("yearView"), view === "year");
+  show($("addBtn"), view === "month");
+  refresh();
+}
+document.querySelectorAll("#viewSeg button").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
 
 // ------------------------------------------------------------------
 //  Fixbeträge: Hilfsfunktionen
@@ -247,7 +273,33 @@ async function loadRules() {
     .sort((a, b) => (a.kind === b.kind ? b.amount - a.amount : a.kind === "income" ? -1 : 1));
 }
 
+// Bucht fällige Fixbeträge für einen Monat und liefert die noch nicht fälligen zurück
+async function ensureRecurring(month, tx, rules) {
+  const pending = [], toBook = [];
+  for (const r of rules) {
+    if (!ruleActive(r, month) || tx.some((t) => t.recurringId === r.id)) continue;
+    if (ruleDue(r, month)) toBook.push(r); else pending.push(r);
+  }
+  if (toBook.length) {
+    await Promise.all(toBook.map((r) => bookRecurring(r, month)));
+    tx = await loadTx(month);
+  }
+  return { tx, pending, booked: toBook.length };
+}
+
+function scopeQuery(name) {
+  const col = collection(db, name);
+  return state.scope === "private"
+    ? query(col, where("userId", "==", state.user.uid), where("householdId", "==", null))
+    : query(col, where("householdId", "==", state.scope));
+}
+async function loadScoped(name) {
+  const snap = await getDocs(scopeQuery(name));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
 async function refresh() {
+  if (state.view === "year") return refreshYear();
   $("monthLabel").textContent = state.month.toLocaleDateString("de-DE", { month: "long", year: "numeric" });
   const month = isoDate(state.month).slice(0, 7);
   try {
@@ -257,22 +309,15 @@ async function refresh() {
       const fresh = await getDoc(doc(db, "households", hh.id));
       if (fresh.exists()) Object.assign(hh, fresh.data());
     }
-    const [tx, rules] = await Promise.all([loadTx(month), loadRules()]);
-    state.tx = tx;
+    const [tx, rules, cats, goals] = await Promise.all([loadTx(month), loadRules(), loadScoped("categories"), loadScoped("goals")]);
     state.rules = rules;
-
+    state.customCats = cats.sort((a, b) => a.name.localeCompare(b.name, "de"));
+    state.goals = goals.sort((a, b) => a.name.localeCompare(b.name, "de"));
     // Fällige Fixbeträge automatisch buchen, noch nicht fällige als "geplant" merken
-    state.pending = [];
-    const toBook = [];
-    for (const r of rules) {
-      if (!ruleActive(r, month) || tx.some((t) => t.recurringId === r.id)) continue;
-      if (ruleDue(r, month)) toBook.push(r); else state.pending.push(r);
-    }
-    if (toBook.length) {
-      await Promise.all(toBook.map((r) => bookRecurring(r, month)));
-      state.tx = await loadTx(month);
-      toast(toBook.length === 1 ? "1 Fixbetrag automatisch gebucht" : `${toBook.length} Fixbeträge automatisch gebucht`);
-    }
+    const r = await ensureRecurring(month, tx, rules);
+    state.tx = r.tx;
+    state.pending = r.pending;
+    if (r.booked) toast(r.booked === 1 ? "1 Fixbetrag automatisch gebucht" : `${r.booked} Fixbeträge automatisch gebucht`);
   } catch (err) {
     state.tx = state.tx || [];
     toast(errText(err));
@@ -317,6 +362,8 @@ function render() {
         <div><small>Frei verfügbar</small><b class="${fIn - fOut < 0 ? "neg" : ""}">${fmt(fIn - fOut)}</b></div>
       </div>`;
   }
+
+  renderGoals();
 
   const cats = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
   show($("catCard"), cats.length > 0);
@@ -376,10 +423,16 @@ $("txList").onclick = (e) => {
 // ------------------------------------------------------------------
 //  Buchung anlegen / bearbeiten / löschen
 // ------------------------------------------------------------------
+function catsFor(kind) {
+  const own = state.customCats.filter((c) => c.kind === kind).map((c) => c.name);
+  const base = CATEGORIES[kind].filter((c) => c !== "Sonstiges");
+  return [...new Set([...base, ...own])].sort((a, b) => a.localeCompare(b, "de")).concat("Sonstiges");
+}
 function fillCategories(select, kind, keep) {
-  select.innerHTML = CATEGORIES[kind].map((c) => `<option>${esc(c)}</option>`).join("");
+  const list = catsFor(kind);
+  select.innerHTML = list.map((c) => `<option>${esc(c)}</option>`).join("");
   if (keep) {
-    if (!CATEGORIES[kind].includes(keep)) select.insertAdjacentHTML("beforeend", `<option>${esc(keep)}</option>`);
+    if (!list.includes(keep)) select.insertAdjacentHTML("beforeend", `<option>${esc(keep)}</option>`);
     select.value = keep;
   }
 }
@@ -610,10 +663,367 @@ $("ruleDelete").onclick = async () => {
 };
 
 // ------------------------------------------------------------------
+//  Sparziele
+// ------------------------------------------------------------------
+const monthsBetween = (from, to) => {
+  const [y1, m1] = from.split("-").map(Number), [y2, m2] = to.split("-").map(Number);
+  return (y2 - y1) * 12 + (m2 - m1);
+};
+
+function renderGoals() {
+  if (!state.goals.length) {
+    $("goalList").innerHTML = `<div style="color:var(--muted); font-size:14px">Noch keine Sparziele. Lege z. B. ein Ziel für den nächsten Urlaub oder einen Notgroschen an.</div>`;
+    return;
+  }
+  const cur = thisMonth();
+  $("goalList").innerHTML = state.goals.map((g) => {
+    const pct = Math.min(100, (g.saved / g.target) * 100);
+    const rest = Math.max(0, g.target - g.saved);
+    let sub;
+    if (rest <= 0) sub = "Ziel erreicht 🎉";
+    else if (g.deadline) {
+      const left = monthsBetween(cur, g.deadline) + 1; // inkl. aktuellem Monat
+      sub = left > 0
+        ? `Noch ${fmt(rest)} · bis ${monthLabel(g.deadline)} · ${fmt(rest / left)} pro Monat`
+        : `Noch ${fmt(rest)} · Zieldatum ${monthLabel(g.deadline)} überschritten`;
+    } else sub = `Noch ${fmt(rest)}`;
+    return `
+      <button class="goal" data-id="${esc(g.id)}">
+        <div class="row"><b style="min-width:0">${esc(g.name)}</b><span style="white-space:nowrap">${fmt(g.saved)} <span style="color:var(--muted)">/ ${fmt(g.target)}</span></span></div>
+        <div class="bar" role="progressbar" aria-valuenow="${Math.round(pct)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${Math.max(pct, pct > 0 ? 2 : 0)}%"></span></div>
+        <small>${Math.round(pct)} % · ${sub}</small>
+      </button>`;
+  }).join("");
+}
+
+$("goalList").onclick = (e) => {
+  const b = e.target.closest(".goal"); if (!b) return;
+  const g = state.goals.find((x) => x.id === b.dataset.id);
+  if (g) openDeposit(g);
+};
+$("addGoalBtn").onclick = () => openGoal();
+
+function openGoal(g = null) {
+  state.goalEditing = g;
+  $("goalTitle").textContent = g ? "Sparziel bearbeiten" : "Neues Sparziel";
+  $("goalName").value = g?.name || "";
+  $("goalTarget").value = g ? g.target.toFixed(2).replace(".", ",") : "";
+  $("goalSaved").value = g ? g.saved.toFixed(2).replace(".", ",") : "";
+  $("goalDeadline").value = g?.deadline || "";
+  $("goalScope").value = g ? (g.householdId || "private") : state.scope;
+  $("goalScope").disabled = !!g;
+  show($("goalDelete"), !!g);
+  message($("goalMsg"), "");
+  show($("goalSheet"));
+}
+
+$("goalForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const target = parseAmount($("goalTarget").value);
+  if (!(target > 0)) return message($("goalMsg"), "Bitte einen gültigen Zielbetrag eingeben.", true);
+  const savedRaw = $("goalSaved").value.trim();
+  const saved = savedRaw ? parseAmount(savedRaw) : 0;
+  if (!(saved >= 0)) return message($("goalMsg"), "Bitte einen gültigen Betrag bei „Schon gespart“ eingeben.", true);
+  const deadline = $("goalDeadline").value || null;
+  if (deadline && !/^\d{4}-\d{2}$/.test(deadline)) return message($("goalMsg"), "Bitte das Datum im Format JJJJ-MM angeben.", true);
+  const data = { name: $("goalName").value.trim(), target, saved, deadline };
+  if (!data.name) return message($("goalMsg"), "Bitte einen Namen eingeben.", true);
+  $("goalSave").disabled = true;
+  try {
+    if (state.goalEditing) {
+      await updateDoc(doc(db, "goals", state.goalEditing.id), data);
+      toast("Sparziel gespeichert");
+    } else {
+      const scope = $("goalScope").value;
+      await addDoc(collection(db, "goals"), {
+        ...data, userId: state.user.uid, householdId: scope === "private" ? null : scope, createdAt: serverTimestamp(),
+      });
+      toast("Sparziel angelegt");
+      if (scope !== state.scope) { setScope(scope); $("scopeSelect").value = scope; }
+    }
+    show($("goalSheet"), false);
+    show($("depositSheet"), false);
+    refresh();
+  } catch (err) {
+    message($("goalMsg"), errText(err), true);
+  } finally {
+    $("goalSave").disabled = false;
+  }
+};
+
+$("goalDelete").onclick = async () => {
+  const g = state.goalEditing;
+  if (!g || !confirm(`Sparziel „${g.name}“ löschen? Bereits gebuchte Sparbeträge bleiben in den Monaten erhalten.`)) return;
+  try {
+    await deleteDoc(doc(db, "goals", g.id));
+    show($("goalSheet"), false);
+    show($("depositSheet"), false);
+    toast("Sparziel gelöscht");
+    refresh();
+  } catch (err) { message($("goalMsg"), errText(err), true); }
+};
+
+function setDepDir(dir) {
+  state.depDir = dir;
+  document.querySelectorAll("#depSeg button").forEach((b) => b.classList.toggle("on", b.dataset.dir === dir));
+  $("depSave").textContent = dir === "in" ? "Einzahlen" : "Entnehmen";
+  $("depBookLabel").textContent = dir === "in"
+    ? "Auch als Ausgabe „Sparen“ in diesem Monat buchen"
+    : "Auch als Einnahme „Sparen“ in diesem Monat buchen";
+}
+document.querySelectorAll("#depSeg button").forEach((b) => (b.onclick = () => setDepDir(b.dataset.dir)));
+
+function openDeposit(g) {
+  state.depGoal = g;
+  $("depTitle").textContent = g.name;
+  const pct = Math.min(100, (g.saved / g.target) * 100);
+  $("depInfo").innerHTML = `
+    <div class="row" style="display:flex; justify-content:space-between"><span>Gespart</span><b>${fmt(g.saved)}</b></div>
+    <div class="row" style="display:flex; justify-content:space-between; color:var(--muted)"><span>Ziel</span><span>${fmt(g.target)}</span></div>
+    <div class="bar" style="height:10px; margin-top:8px"><span style="width:${Math.max(pct, pct > 0 ? 2 : 0)}%"></span></div>`;
+  setDepDir("in");
+  $("depAmount").value = "";
+  $("depBook").checked = true;
+  message($("depMsg"), "");
+  show($("depositSheet"));
+}
+$("goalEditBtn").onclick = () => openGoal(state.depGoal);
+
+$("depForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const g = state.depGoal; if (!g) return;
+  const amount = parseAmount($("depAmount").value);
+  if (!(amount > 0)) return message($("depMsg"), "Bitte einen gültigen Betrag eingeben.", true);
+  const out = state.depDir === "out";
+  if (out && amount > g.saved + 0.001) return message($("depMsg"), `Es sind nur ${fmt(g.saved)} angespart.`, true);
+  $("depSave").disabled = true;
+  try {
+    await updateDoc(doc(db, "goals", g.id), { saved: increment(out ? -amount : amount) });
+    if ($("depBook").checked) {
+      const today = isoDate(new Date());
+      await addDoc(collection(db, "transactions"), {
+        userId: state.user.uid, householdId: g.householdId ?? null,
+        kind: out ? "income" : "expense", amount, category: "Sparen",
+        note: `Sparziel: ${g.name}`.slice(0, 200), bookedOn: today, month: today.slice(0, 7),
+        createdAt: serverTimestamp(),
+      });
+    }
+    show($("depositSheet"), false);
+    toast(out ? "Betrag entnommen" : "Eingezahlt");
+    refresh();
+  } catch (err) {
+    message($("depMsg"), errText(err), true);
+  } finally {
+    $("depSave").disabled = false;
+  }
+};
+
+// ------------------------------------------------------------------
+//  Eigene Kategorien
+// ------------------------------------------------------------------
+function renderCustomCats() {
+  $("catScopeName").textContent = scopeName(state.scope);
+  if (!state.customCats.length) {
+    $("customCatList").innerHTML = `<div style="color:var(--muted); font-size:14px">Noch keine eigenen Kategorien.</div>`;
+    return;
+  }
+  const group = (kind, title) => {
+    const list = state.customCats.filter((c) => c.kind === kind);
+    if (!list.length) return "";
+    return `<div style="font-size:13px; color:var(--muted); margin:4px 0 6px">${title}</div>
+      <div class="chips" style="margin-bottom:10px">${list.map((c) =>
+        `<span class="chip">${esc(c.name)}<button type="button" data-id="${esc(c.id)}" aria-label="${esc(c.name)} löschen">×</button></span>`).join("")}</div>`;
+  };
+  $("customCatList").innerHTML = group("expense", "Ausgaben") + group("income", "Einnahmen");
+}
+
+$("catForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $("catName").value.trim();
+  const kind = $("catKind").value;
+  if (!name) return;
+  if (catsFor(kind).some((c) => c.toLowerCase() === name.toLowerCase()))
+    return message($("setMsg"), `Die Kategorie „${name}“ gibt es schon.`, true);
+  try {
+    await addDoc(collection(db, "categories"), {
+      userId: state.user.uid, householdId: state.scope === "private" ? null : state.scope,
+      kind, name, createdAt: serverTimestamp(),
+    });
+    $("catName").value = "";
+    state.customCats = (await loadScoped("categories")).sort((a, b) => a.name.localeCompare(b.name, "de"));
+    renderCustomCats();
+    message($("setMsg"), "");
+    toast("Kategorie hinzugefügt");
+  } catch (err) { message($("setMsg"), errText(err), true); }
+};
+
+$("customCatList").onclick = async (e) => {
+  const b = e.target.closest("button[data-id]"); if (!b) return;
+  const c = state.customCats.find((x) => x.id === b.dataset.id); if (!c) return;
+  if (!confirm(`Kategorie „${c.name}“ löschen? Bestehende Buchungen behalten ihre Kategorie.`)) return;
+  try {
+    await deleteDoc(doc(db, "categories", c.id));
+    state.customCats = state.customCats.filter((x) => x.id !== c.id);
+    renderCustomCats();
+  } catch (err) { message($("setMsg"), errText(err), true); }
+};
+
+// ------------------------------------------------------------------
+//  Jahresübersicht
+// ------------------------------------------------------------------
+async function refreshYear() {
+  const y = state.year;
+  $("monthLabel").textContent = String(y);
+  const months = Array.from({ length: 12 }, (_, i) => `${y}-${String(i + 1).padStart(2, "0")}`);
+  const cur = thisMonth();
+  try {
+    const rules = await loadRules();
+    state.rules = rules;
+    let lists = await Promise.all(months.map((m) => (m <= cur ? loadTx(m) : Promise.resolve([]))));
+    // Fixbeträge vergangener Monate nachbuchen, damit die Übersicht vollständig ist
+    let booked = 0;
+    lists = await Promise.all(months.map(async (m, i) => {
+      if (m > cur) return lists[i];
+      const r = await ensureRecurring(m, lists[i], rules);
+      booked += r.booked;
+      return r.tx;
+    }));
+    if (booked) toast(`${booked} Fixbeträge nachgebucht`);
+    state.yearData = months.map((m, i) => {
+      let inc = 0, out = 0;
+      for (const t of lists[i]) t.kind === "income" ? (inc += t.amount) : (out += t.amount);
+      return { month: m, inc, out, future: m > cur, tx: lists[i] };
+    });
+  } catch (err) {
+    toast(errText(err));
+    state.yearData = months.map((m) => ({ month: m, inc: 0, out: 0, future: m > cur, tx: [] }));
+  }
+  state.ySel = null;
+  renderYear();
+}
+
+const shortMonth = (m) => new Date(Number(m.slice(0, 4)), Number(m.slice(5)) - 1, 1).toLocaleDateString("de-DE", { month: "short" });
+const longMonth = (m) => new Date(Number(m.slice(0, 4)), Number(m.slice(5)) - 1, 1).toLocaleDateString("de-DE", { month: "long" });
+
+function renderYear() {
+  const data = state.yearData || [];
+  const inc = data.reduce((s, d) => s + d.inc, 0);
+  const out = data.reduce((s, d) => s + d.out, 0);
+  const bal = inc - out;
+  $("ySumIn").textContent = fmt(inc);
+  $("ySumOut").textContent = fmt(out);
+  $("ySumBal").textContent = fmt(bal);
+  $("ySumBal").className = bal < -0.004 ? "neg" : bal > 0.004 ? "pos" : "";
+  const active = data.filter((d) => d.inc || d.out).length;
+  $("yAvg").textContent = active ? fmt(bal / active) : "–";
+  $("yAvg").className = bal < -0.004 ? "neg" : "";
+
+  renderYearChart(data);
+  renderReadout();
+
+  // Kategorien des Jahres
+  const byCat = {};
+  for (const d of data) for (const t of d.tx) if (t.kind === "expense") byCat[t.category] = (byCat[t.category] || 0) + t.amount;
+  const cats = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+  show($("yCatCard"), cats.length > 0);
+  const max = cats[0]?.[1] || 1;
+  $("yCatBars").innerHTML = cats.map(([c, v]) => `
+    <div class="bar-row">
+      <div class="lbl"><span>${esc(c)}</span><span>${fmt(v)} <span style="color:var(--muted)">(${Math.round((v / out) * 100)} %)</span></span></div>
+      <div class="bar"><span style="width:${Math.max(2, (v / max) * 100)}%"></span></div>
+    </div>`).join("");
+
+  // Tabelle (auch für Screenreader / ohne Diagramm lesbar)
+  $("yTable").innerHTML = `<tr><th>Monat</th><th>Einnahmen</th><th>Ausgaben</th><th>Saldo</th></tr>` +
+    data.map((d) => {
+      const b = d.inc - d.out;
+      if (d.future && !d.inc && !d.out)
+        return `<tr class="future"><td>${longMonth(d.month)}</td><td>–</td><td>–</td><td>–</td></tr>`;
+      return `<tr class="click" data-month="${d.month}"><td>${longMonth(d.month)}</td>
+        <td>${fmt(d.inc)}</td><td>${fmt(d.out)}</td>
+        <td class="${b < -0.004 ? "neg" : b > 0.004 ? "pos" : ""}"><b>${fmt(b)}</b></td></tr>`;
+    }).join("");
+}
+
+function niceMax(v) {
+  if (v <= 0) return 100;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const f of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (f * p >= v) return f * p;
+  return 10 * p;
+}
+const tickLabel = (v, max) => (max >= 10000 ? `${(v / 1000).toLocaleString("de-DE")} Tsd.` : v.toLocaleString("de-DE"));
+
+function renderYearChart(data) {
+  const W = 340, H = 190, L = 44, R = 4, T = 8, B = 22;
+  const pw = W - L - R, ph = H - T - B;
+  const max = niceMax(Math.max(...data.map((d) => Math.max(d.inc, d.out)), 0));
+  const y = (v) => T + ph - (v / max) * ph;
+  const slot = pw / 12;
+  const bw = Math.min(12, (slot - 6) / 2); // zwei Säulen je Monat, max. 24px gesamt
+  const bar = (x, v, color, dim) => {
+    if (v <= 0) return "";
+    const h = Math.max(1, (v / max) * ph), top = T + ph - h, r = Math.min(4, h, bw / 2);
+    return `<path d="M${x},${T + ph} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${T + ph} Z" fill="${color}" opacity="${dim ? 0.3 : 1}"/>`;
+  };
+  let g = "";
+  for (let i = 0; i <= 4; i++) {
+    const v = (max / 4) * i, yy = y(v);
+    g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="var(--grid)" stroke-width="1"/>`;
+    g += `<text x="${L - 6}" y="${yy + 3.5}" text-anchor="end" font-size="10" fill="var(--ink2)">${tickLabel(v, max)}</text>`;
+  }
+  data.forEach((d, i) => {
+    const cx = L + slot * i + slot / 2;
+    const dim = state.ySel !== null && state.ySel !== i;
+    g += bar(cx - bw - 1, d.inc, "var(--c-in)", dim);
+    g += bar(cx + 1, d.out, "var(--c-out)", dim);
+    g += `<text x="${cx}" y="${H - 6}" text-anchor="middle" font-size="10" fill="${state.ySel === i ? "var(--ink)" : "var(--ink2)"}" font-weight="${state.ySel === i ? 700 : 400}">${shortMonth(d.month).replace(".", "").slice(0, 3)}</text>`;
+    g += `<rect class="hit" data-i="${i}" x="${L + slot * i}" y="${T}" width="${slot}" height="${ph + B}" fill="transparent"/>`;
+  });
+  $("yChart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Einnahmen und Ausgaben pro Monat ${state.year}">${g}</svg>`;
+}
+
+function renderReadout() {
+  const data = state.yearData || [];
+  if (state.ySel === null) {
+    $("yReadout").innerHTML = "Tippe auf einen Monat für Details.";
+    return;
+  }
+  const d = data[state.ySel];
+  const b = d.inc - d.out;
+  $("yReadout").innerHTML = `<b>${longMonth(d.month)}</b>: Einnahmen <b>${fmt(d.inc)}</b> · Ausgaben <b>${fmt(d.out)}</b> · Saldo <b class="${b < 0 ? "neg" : "pos"}">${fmt(b)}</b>`;
+}
+
+function selectYearMonth(i) {
+  state.ySel = state.ySel === i ? null : i;
+  renderYearChart(state.yearData);
+  renderReadout();
+}
+$("yChart").addEventListener("click", (e) => {
+  const r = e.target.closest(".hit"); if (r) selectYearMonth(Number(r.dataset.i));
+});
+$("yChart").addEventListener("pointerover", (e) => {
+  if (e.pointerType !== "mouse") return;
+  const r = e.target.closest(".hit"); if (!r) return;
+  const i = Number(r.dataset.i);
+  if (state.ySel !== i) { state.ySel = i; renderYearChart(state.yearData); renderReadout(); }
+});
+$("yChart").addEventListener("pointerleave", (e) => {
+  if (e.pointerType !== "mouse") return;
+  state.ySel = null; renderYearChart(state.yearData); renderReadout();
+});
+$("yTable").onclick = (e) => {
+  const tr = e.target.closest("tr[data-month]"); if (!tr) return;
+  const [yy, mm] = tr.dataset.month.split("-").map(Number);
+  state.month = new Date(yy, mm - 1, 1);
+  setView("month");
+};
+
+// ------------------------------------------------------------------
 //  Einstellungen / Haushalte
 // ------------------------------------------------------------------
 $("settingsBtn").onclick = () => {
   renderHouseholds();
+  renderCustomCats();
   $("accountInfo").innerHTML = `Angemeldet als <b>${esc(displayName())}</b><br><span style="color:var(--muted)">${esc(state.user.email)}</span>`;
   message($("setMsg"), "");
   show($("setSheet"));
@@ -644,21 +1054,16 @@ function renderHouseholds() {
 }
 
 async function deleteHousehold(h) {
-  // 1. alle Buchungen des Haushalts löschen (in Paketen)
-  const snap = await getDocs(query(collection(db, "transactions"), where("householdId", "==", h.id)));
-  for (let i = 0; i < snap.docs.length; i += 100) {
-    const b = writeBatch(db);
-    snap.docs.slice(i, i + 100).forEach((d) => b.delete(d.ref));
-    await b.commit();
+  // 1. alle Daten des Haushalts löschen (in Paketen)
+  for (const name of ["transactions", "recurring", "categories", "goals"]) {
+    const snap = await getDocs(query(collection(db, name), where("householdId", "==", h.id)));
+    for (let i = 0; i < snap.docs.length; i += 100) {
+      const b = writeBatch(db);
+      snap.docs.slice(i, i + 100).forEach((d) => b.delete(d.ref));
+      await b.commit();
+    }
   }
-  // 2. Fixbeträge des Haushalts löschen
-  const rs = await getDocs(query(collection(db, "recurring"), where("householdId", "==", h.id)));
-  for (let i = 0; i < rs.docs.length; i += 100) {
-    const b = writeBatch(db);
-    rs.docs.slice(i, i + 100).forEach((d) => b.delete(d.ref));
-    await b.commit();
-  }
-  // 3. Einladung und Haushalt löschen
+  // 2. Einladung und Haushalt löschen
   const b = writeBatch(db);
   b.delete(doc(db, "invites", h.inviteCode));
   b.delete(doc(db, "households", h.id));

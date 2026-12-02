@@ -7,7 +7,7 @@ rules_version = '2';
 //
 //  - Private Buchungen: nur der Ersteller
 //  - Haushaltsbuchungen: alle Mitglieder des Haushalts
-//  - Fixbeträge: gleiche Regeln wie Buchungen
+//  - Fixbeträge, eigene Kategorien, Sparziele: gleiche Regeln wie Buchungen
 //  - Haushalt beitreten: nur mit gültigem Einladungscode
 // =====================================================================
 service cloud.firestore {
@@ -146,6 +146,43 @@ service cloud.firestore {
         && request.resource.data.userId == resource.data.userId
         && validR(request.resource.data)
         && canAccess(request.resource.data);
+    }
+
+    // ---------------- Eigene Kategorien ----------------
+    match /categories/{cid} {
+      function validC(d) {
+        return d.keys().hasOnly(['userId', 'householdId', 'kind', 'name', 'createdAt'])
+          && d.keys().hasAll(['userId', 'householdId', 'kind', 'name'])
+          && d.kind in ['income', 'expense']
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 40;
+      }
+      allow read, delete: if signedIn() && canAccess(resource.data);
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && validC(request.resource.data)
+        && canAccess(request.resource.data);
+    }
+
+    // ---------------- Sparziele ----------------
+    match /goals/{gid} {
+      function validG(d) {
+        return d.keys().hasOnly(['userId', 'householdId', 'name', 'target', 'saved', 'deadline', 'createdAt'])
+          && d.keys().hasAll(['userId', 'householdId', 'name', 'target', 'saved', 'deadline'])
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 60
+          && d.target is number && d.target > 0 && d.target < 1000000000
+          && d.saved is number && d.saved >= 0 && d.saved < 1000000000
+          && (d.deadline == null || (d.deadline is string && d.deadline.matches('^[0-9]{4}-[0-9]{2}$')));
+      }
+      allow read, delete: if signedIn() && canAccess(resource.data);
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && validG(request.resource.data)
+        && canAccess(request.resource.data);
+      allow update: if signedIn()
+        && canAccess(resource.data)
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.householdId == resource.data.householdId
+        && validG(request.resource.data);
     }
   }
 }

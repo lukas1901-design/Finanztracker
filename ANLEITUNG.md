@@ -84,6 +84,25 @@ Schritt 3 schützen die Daten.
   Die anderen Monate bleiben davon unberührt.
 - Mit **„Bis Monat“** endet ein Fixbetrag automatisch, z. B. bei einem gekündigten Vertrag.
 
+### Sparziele
+
+- Auf der Startseite bei **Sparziele → + Neues Ziel** legst du Name, Zielbetrag und optional ein Zieldatum fest.
+  Mit Zieldatum rechnet die App aus, wie viel du pro Monat zurücklegen musst.
+- Auf ein Ziel tippen, um Geld **einzuzahlen** oder zu **entnehmen**. Auf Wunsch wird das
+  gleichzeitig als Ausgabe bzw. Einnahme „Sparen“ im aktuellen Monat gebucht.
+
+### Jahresübersicht
+
+- Oben zwischen **Monat** und **Jahr** umschalten.
+- Das Diagramm zeigt Einnahmen und Ausgaben pro Monat. Tippe auf einen Monat für die genauen Zahlen.
+- Darunter stehen die Ausgaben nach Kategorie fürs ganze Jahr und eine Tabelle aller Monate.
+  Ein Tipp auf eine Zeile öffnet den Monat.
+
+### Eigene Kategorien
+
+- **Zahnrad → Eigene Kategorien:** Ausgabe- oder Einnahme-Kategorien hinzufügen oder löschen.
+  Sie gelten für den gerade gewählten Bereich (privat oder Haushalt).
+
 **Wichtig nach Updates:** Wenn sich die Datei `firestore.rules` ändert, muss ihr Inhalt
 erneut in der Firebase-Konsole unter Firestore → Regeln eingefügt und veröffentlicht werden.
 
