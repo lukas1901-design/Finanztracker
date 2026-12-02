@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Finanztracker</title>
+<meta name="theme-color" content="#111111">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Finanztracker">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+  :root {
+    --bg: #f5f5f3; --card: #ffffff; --ink: #111111; --muted: #6b6b6b;
+    --line: #e3e3e0; --pos: #1f7a3a; --neg: #b3261e; --radius: 14px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  body { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 0 16px; }
+  .hidden { display: none !important; }
+
+  /* Kopfzeile */
+  header { position: sticky; top: 0; z-index: 5; background: var(--ink); color: #fff;
+    padding: calc(10px + env(safe-area-inset-top)) 0 10px; }
+  header .wrap { display: flex; align-items: center; gap: 10px; }
+  header h1 { font-size: 18px; margin: 0; font-weight: 700; letter-spacing: .2px; flex: 1; }
+  .scope { background: #2a2a2a; color: #fff; border: 0; border-radius: 10px; padding: 8px 10px; max-width: 55%; }
+  .icon-btn { background: none; border: 0; color: inherit; padding: 6px; cursor: pointer; display: grid; place-items: center; }
+  .icon-btn svg { width: 24px; height: 24px; }
+
+  /* Monat */
+  .month { display: flex; align-items: center; justify-content: space-between; margin: 16px 0 12px; }
+  .month strong { font-size: 18px; }
+  .month button { background: var(--card); border: 1px solid var(--line); border-radius: 10px; width: 40px; height: 40px; cursor: pointer; font-size: 20px; }
+
+  /* Karten */
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 12px; }
+  .card h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  .summary { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .summary div { text-align: center; }
+  .summary small { display: block; color: var(--muted); font-size: 12px; }
+  .summary b { font-size: 17px; white-space: nowrap; }
+  .pos { color: var(--pos); } .neg { color: var(--neg); }
+
+  .bar-row { margin: 8px 0; }
+  .bar-row .lbl { display: flex; justify-content: space-between; font-size: 14px; }
+  .bar { height: 8px; background: #ececea; border-radius: 4px; overflow: hidden; margin-top: 4px; }
+  .bar span { display: block; height: 100%; background: var(--ink); border-radius: 4px; }
+
+  /* Liste */
+  .day { font-size: 13px; color: var(--muted); margin: 14px 2px 6px; font-weight: 600; }
+  .tx { display: flex; align-items: center; gap: 12px; background: var(--card); border: 1px solid var(--line);
+    border-radius: 12px; padding: 12px 14px; margin-bottom: 6px; cursor: pointer; width: 100%; text-align: left; }
+  .tx .main { flex: 1; min-width: 0; }
+  .tx .cat { font-weight: 600; }
+  .tx .note { color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tx .amt { font-weight: 700; white-space: nowrap; }
+  .empty { text-align: center; color: var(--muted); padding: 32px 8px; }
+
+  /* Plus-Knopf */
+  .fab { position: fixed; right: max(20px, calc(50% - 260px)); bottom: calc(24px + env(safe-area-inset-bottom));
+    width: 60px; height: 60px; border-radius: 50%; border: 0; background: var(--ink); color: #fff;
+    font-size: 32px; line-height: 1; box-shadow: 0 6px 18px rgba(0,0,0,.25); cursor: pointer; }
+
+  /* Formulare */
+  label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; font-weight: 600; }
+  input, select, textarea { width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+  input:focus, select:focus, textarea:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
+  .btn { display: block; width: 100%; padding: 13px; border-radius: 10px; border: 1px solid var(--ink);
+    background: var(--ink); color: #fff; font-weight: 600; cursor: pointer; margin-top: 16px; }
+  .btn.secondary { background: #fff; color: var(--ink); }
+  .btn.danger { background: #fff; color: var(--neg); border-color: var(--neg); }
+  .btn:disabled { opacity: .5; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--ink); border-radius: 10px; overflow: hidden; }
+  .seg button { border: 0; background: #fff; padding: 11px; cursor: pointer; font-weight: 600; }
+  .seg button.on { background: var(--ink); color: #fff; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .msg { font-size: 14px; margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #f0f0ee; }
+  .msg.err { background: #fbeaea; color: var(--neg); }
+  .link { background: none; border: 0; color: var(--ink); text-decoration: underline; cursor: pointer; padding: 0; font-size: 14px; }
+
+  /* Anmeldung */
+  .auth { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; }
+  .auth .card { width: 100%; max-width: 400px; padding: 24px; }
+  .logo { width: 56px; height: 56px; border-radius: 14px; background: var(--ink); color: #fff;
+    display: grid; place-items: center; font-size: 30px; font-weight: 700; margin-bottom: 12px; }
+  .auth h1 { margin: 0 0 4px; font-size: 24px; }
+  .auth p { margin: 0 0 8px; color: var(--muted); }
+
+  /* Bottom-Sheet */
+  .sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 20; display: flex; align-items: flex-end; justify-content: center; }
+  .sheet { background: var(--bg); width: 100%; max-width: 560px; max-height: 92vh; overflow-y: auto;
+    border-radius: 18px 18px 0 0; padding: 18px 16px calc(24px + env(safe-area-inset-bottom)); }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+  .sheet-head h2 { margin: 0; font-size: 20px; }
+  .hh { border-top: 1px solid var(--line); padding: 12px 0; }
+  .hh:first-child { border-top: 0; }
+  .hh .code { font-family: ui-monospace, Menlo, monospace; font-size: 18px; letter-spacing: 2px; }
+  .hh-actions { display: flex; gap: 14px; margin-top: 6px; flex-wrap: wrap; }
+  .toast { position: fixed; left: 50%; bottom: calc(100px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 10px; z-index: 40; font-size: 14px; }
+</style>
+</head>
+<body>
+
+<!-- ============ Anmeldung ============ -->
+<section id="authView" class="auth hidden">
+  <div class="card">
+    <div class="logo">€</div>
+    <h1>Finanztracker</h1>
+    <p id="authSub">Melde dich an, um deine Finanzen zu sehen.</p>
+
+    <form id="authForm" autocomplete="on">
+      <div id="nameField" class="hidden">
+        <label for="authName">Dein Name</label>
+        <input id="authName" autocomplete="given-name" maxlength="40">
+      </div>
+      <label for="authEmail">E-Mail</label>
+      <input id="authEmail" type="email" autocomplete="email" required>
+      <div id="pwField">
+        <label for="authPw">Passwort</label>
+        <input id="authPw" type="password" autocomplete="current-password" minlength="6" required>
+      </div>
+      <button class="btn" id="authSubmit" type="submit">Anmelden</button>
+    </form>
+    <div id="authMsg" class="msg hidden"></div>
+    <p style="margin-top:16px; display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap">
+      <button class="link" id="toggleMode" type="button">Neu hier? Konto erstellen</button>
+      <button class="link" id="forgotBtn" type="button">Passwort vergessen?</button>
+    </p>
+  </div>
+</section>
+
+<!-- ============ App ============ -->
+<section id="appView" class="hidden">
+  <header>
+    <div class="wrap">
+      <h1>Finanztracker</h1>
+      <select id="scopeSelect" class="scope" aria-label="Bereich"></select>
+      <button class="icon-btn" id="settingsBtn" aria-label="Einstellungen">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="month">
+      <button id="prevMonth" aria-label="Vorheriger Monat">‹</button>
+      <strong id="monthLabel"></strong>
+      <button id="nextMonth" aria-label="Nächster Monat">›</button>
+    </div>
+
+    <div class="card">
+      <div class="summary">
+        <div><small>Einnahmen</small><b id="sumIn" class="pos">–</b></div>
+        <div><small>Ausgaben</small><b id="sumOut" class="neg">–</b></div>
+        <div><small>Saldo</small><b id="sumBal">–</b></div>
+      </div>
+    </div>
+
+    <div class="card" id="catCard">
+      <h2>Ausgaben nach Kategorie</h2>
+      <div id="catBars"></div>
+    </div>
+
+    <div id="txList"></div>
+  </main>
+
+  <button class="fab" id="addBtn" aria-label="Buchung hinzufügen">+</button>
+</section>
+
+<!-- ============ Buchung-Formular ============ -->
+<div id="txSheet" class="sheet-bg hidden">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="txTitle">
+    <div class="sheet-head">
+      <h2 id="txTitle">Neue Buchung</h2>
+      <button class="icon-btn" data-close aria-label="Schließen">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <form id="txForm">
+      <div class="seg" style="margin-top:12px">
+        <button type="button" data-kind="expense" class="on">Ausgabe</button>
+        <button type="button" data-kind="income">Einnahme</button>
+      </div>
+      <label for="txAmount">Betrag in €</label>
+      <input id="txAmount" inputmode="decimal" placeholder="0,00" required autocomplete="off">
+      <div class="row2">
+        <div>
+          <label for="txCategory">Kategorie</label>
+          <select id="txCategory"></select>
+        </div>
+        <div>
+          <label for="txDate">Datum</label>
+          <input id="txDate" type="date" required>
+        </div>
+      </div>
+      <label for="txScope">Bereich</label>
+      <select id="txScope"></select>
+      <label for="txNote">Notiz (optional)</label>
+      <input id="txNote" maxlength="200" autocomplete="off">
+      <button class="btn" type="submit" id="txSave">Speichern</button>
+      <button class="btn danger hidden" type="button" id="txDelete">Buchung löschen</button>
+    </form>
+    <div id="txMsg" class="msg err hidden"></div>
+  </div>
+</div>
+
+<!-- ============ Einstellungen ============ -->
+<div id="setSheet" class="sheet-bg hidden">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+    <div class="sheet-head">
+      <h2 id="setTitle">Einstellungen</h2>
+      <button class="icon-btn" data-close aria-label="Schließen">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="setMsg" class="msg hidden"></div>
+
+    <div class="card" style="margin-top:12px">
+      <h2>Meine Haushalte</h2>
+      <div id="hhList"></div>
+    </div>
+
+    <div class="card">
+      <h2>Haushalt erstellen</h2>
+      <form id="createHhForm">
+        <input id="newHhName" placeholder="z. B. Familie Müller" maxlength="60" required>
+        <button class="btn" type="submit">Erstellen</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Haushalt beitreten</h2>
+      <form id="joinHhForm">
+        <input id="joinCode" placeholder="Einladungscode" autocapitalize="characters" autocomplete="off" required>
+        <button class="btn" type="submit">Beitreten</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Konto</h2>
+      <div id="accountInfo" style="font-size:14px"></div>
+      <button class="btn secondary" id="exportBtn">Aktuellen Monat als CSV exportieren</button>
+      <button class="btn secondary" id="logoutBtn">Abmelden</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="config.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

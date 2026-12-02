@@ -1,0 +1,109 @@
+rules_version = '2';
+
+// =====================================================================
+//  Finanztracker – Zugriffsregeln für Firestore
+//  In der Firebase-Konsole unter Firestore Database -> Regeln einfügen
+//  und auf "Veröffentlichen" klicken.
+//
+//  - Private Buchungen: nur der Ersteller
+//  - Finanztrackerungen: alle Mitglieder des Haushalts
+//  - Haushalt beitreten: nur mit gültigem Einladungscode
+// =====================================================================
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function household(hid) {
+      return get(/databases/$(database)/documents/households/$(hid)).data;
+    }
+
+    function isMember(hid) {
+      return request.auth.uid in household(hid).memberIds;
+    }
+
+    // ---------------- Haushalte ----------------
+    match /households/{hid} {
+      allow read: if signedIn() && request.auth.uid in resource.data.memberIds;
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['name', 'inviteCode', 'createdBy', 'memberIds', 'memberNames', 'createdAt'])
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.memberIds == [request.auth.uid]
+        && request.resource.data.memberNames.keys().hasOnly([request.auth.uid])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60
+        && request.resource.data.inviteCode is string
+        && request.resource.data.inviteCode.matches('^[A-Z0-9]{10}$');
+
+      allow update: if signedIn() && (
+        // Umbenennen durch den Ersteller
+        (resource.data.createdBy == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60)
+        ||
+        // Beitreten: nur sich selbst hinzufügen, mit richtigem Code
+        (!(request.auth.uid in resource.data.memberIds)
+          && request.resource.data.joinCode == resource.data.inviteCode
+          && request.resource.data.memberIds == resource.data.memberIds.concat([request.auth.uid])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'memberNames', 'joinCode'])
+          && request.resource.data.memberNames.diff(resource.data.memberNames).affectedKeys().hasOnly([request.auth.uid]))
+        ||
+        // Austreten: nur sich selbst entfernen (Ersteller löscht stattdessen)
+        (request.auth.uid in resource.data.memberIds
+          && request.auth.uid != resource.data.createdBy
+          && request.resource.data.memberIds == resource.data.memberIds.removeAll([request.auth.uid])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'memberNames'])
+          && request.resource.data.memberNames.diff(resource.data.memberNames).affectedKeys().hasOnly([request.auth.uid]))
+      );
+
+      allow delete: if signedIn() && resource.data.createdBy == request.auth.uid;
+    }
+
+    // ---------------- Einladungscodes ----------------
+    // Dokument-ID = Code. Nur gezielt abrufbar (kein Auflisten).
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['householdId'])
+        && getAfter(/databases/$(database)/documents/households/$(request.resource.data.householdId)).data.createdBy == request.auth.uid
+        && getAfter(/databases/$(database)/documents/households/$(request.resource.data.householdId)).data.inviteCode == code;
+      allow delete: if signedIn() && household(resource.data.householdId).createdBy == request.auth.uid;
+    }
+
+    // ---------------- Buchungen ----------------
+    match /transactions/{tid} {
+      function canAccess(d) {
+        return (d.householdId == null && d.userId == request.auth.uid)
+            || (d.householdId != null && isMember(d.householdId));
+      }
+
+      function valid(d) {
+        return d.keys().hasOnly(['userId', 'householdId', 'kind', 'amount', 'category', 'note', 'bookedOn', 'month', 'createdAt'])
+          && d.keys().hasAll(['userId', 'householdId', 'kind', 'amount', 'category', 'note', 'bookedOn', 'month'])
+          && d.kind in ['income', 'expense']
+          && d.amount is number && d.amount > 0 && d.amount < 100000000
+          && d.category is string && d.category.size() > 0 && d.category.size() <= 40
+          && (d.note == null || (d.note is string && d.note.size() <= 200))
+          && d.month is string && d.month.matches('^[0-9]{4}-[0-9]{2}$')
+          && d.bookedOn is string && d.bookedOn.matches('^' + d.month + '-[0-9]{2}$');
+      }
+
+      allow read, delete: if signedIn() && canAccess(resource.data);
+
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && valid(request.resource.data)
+        && canAccess(request.resource.data);
+
+      allow update: if signedIn()
+        && canAccess(resource.data)
+        && request.resource.data.userId == resource.data.userId
+        && valid(request.resource.data)
+        && canAccess(request.resource.data);
+    }
+  }
+}
